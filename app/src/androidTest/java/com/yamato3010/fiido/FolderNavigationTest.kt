@@ -45,7 +45,6 @@ class FolderNavigationTest {
             compose.setContent { FiidoTheme { Fiido(storage) {} } }
             compose.onNodeWithText("News headline").assertIsDisplayed()
 
-
             compose.onNodeWithContentDescription("サイドメニューを開く").performClick()
             compose.onNodeWithText("科学").performClick()
             compose.onNodeWithText("Science headline").assertIsDisplayed()
@@ -53,11 +52,18 @@ class FolderNavigationTest {
 
             compose.onNodeWithText("フォルダと購読").performClick()
             compose.onNodeWithText("新しいフォルダ").assertIsDisplayed()
+            compose.onNodeWithContentDescription("フィードを追加").assertIsDisplayed()
             compose.onNodeWithText("Science headline").assertDoesNotExist()
 
             compose.onNode(hasText("フィード") and hasClickAction()).performClick()
             compose.onNodeWithText("Science headline").assertIsDisplayed()
             compose.onNodeWithText("News headline").assertDoesNotExist()
+
+            compose.onNodeWithText("フォルダと購読").performClick()
+            compose.onNodeWithContentDescription("サイドメニューを開く").performClick()
+            compose.onNode(hasText("ニュース") and hasClickAction()).performClick()
+            compose.onNodeWithText("News headline").assertIsDisplayed()
+            compose.onNodeWithText("新しいフォルダ").assertDoesNotExist()
         } finally {
             directory.deleteRecursively()
         }

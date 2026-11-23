@@ -69,13 +69,9 @@ private fun FeedDrawerItem(
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FolderManagementScreen(
     library: Library,
-    snackbar: SnackbarHostState,
-    bottomBar: @Composable () -> Unit,
-    onBack: () -> Unit,
     onCreate: () -> Unit,
     onRename: (String) -> Unit,
     onDelete: (String) -> Unit,
@@ -83,72 +79,58 @@ internal fun FolderManagementScreen(
     onUnsubscribe: (Source) -> Unit
 ) {
     val subscriptions = library.sources.groupBy { it.folder }
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
-        bottomBar = bottomBar,
-        topBar = {
-            TopAppBar(
-                title = { Text("フォルダと購読") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(FiidoIcons.ArrowBack, "戻る") }
-                }
-            )
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = tabContentPadding,
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            TabHeading("フォルダと購読", "${library.folders.size} 件のフォルダ  ·  ${library.sources.size} 件の購読")
         }
-    ) { insets ->
-        BoxWithConstraints(Modifier.fillMaxSize().padding(insets), contentAlignment = Alignment.TopCenter) {
-            LazyColumn(
-                modifier = Modifier.width(minOf(maxWidth, 680.dp)).fillMaxHeight(),
-                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                item {
-                    FilledTonalButton(onClick = onCreate) {
-                        Icon(FiidoIcons.Add, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text("新しいフォルダ")
-                    }
-                }
-                if (library.folders.isEmpty() && library.sources.isEmpty()) {
-                    item { Text("購読中のフィードはありません。", Modifier.padding(12.dp)) }
-                }
-                library.folders.forEach { folder ->
-                    item(key = "heading:$folder") {
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer
-                        ) {
-                            Row(
-                                Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(FiidoIcons.Folder, null)
-                                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                    Text(folder, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                                    Text("${subscriptions[folder].orEmpty().size} 件の購読",
-                                        style = MaterialTheme.typography.labelMedium)
-                                }
-                                IconButton(onClick = { onRename(folder) }) {
-                                    Icon(FiidoIcons.Edit, "${folder}の名前を変更")
-                                }
-                                IconButton(onClick = { onDelete(folder) }) {
-                                    Icon(FiidoIcons.RemoveCircleOutline, "${folder}を削除")
-                                }
+        item {
+            FilledTonalButton(onClick = onCreate) {
+                Icon(FiidoIcons.Add, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("新しいフォルダ")
+            }
+        }
+        if (library.folders.isEmpty() && library.sources.isEmpty()) {
+            item {
+                EmptyCard(FiidoIcons.Folder, "購読中のフィードはありません",
+                    "右上の＋から配信元を追加できます。")
+            }
+        }
+        val groups: List<String?> = if (null in subscriptions) library.folders + listOf(null) else library.folders
+        groups.forEach { folder ->
+            val groupSources = subscriptions[folder].orEmpty()
+            item(key = folder?.let { "heading:$it" } ?: "unfiled") {
+                Surface(
+                    shape = RoundedCornerShape(26.dp, 26.dp, 26.dp, 10.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(FiidoIcons.Folder, null)
+                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                            Text(folder ?: "未分類", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("${groupSources.size} 件の購読",
+                                style = MaterialTheme.typography.labelMedium)
+                        }
+                        if (folder != null) {
+                            IconButton(onClick = { onRename(folder) }) {
+                                Icon(FiidoIcons.Edit, "${folder}の名前を変更")
+                            }
+                            IconButton(onClick = { onDelete(folder) }) {
+                                Icon(FiidoIcons.RemoveCircleOutline, "${folder}を削除")
                             }
                         }
                     }
-                    items(subscriptions[folder].orEmpty(), key = { "source:${it.url}" }) { source ->
-                        ManagedSubscription(source, onMove, onUnsubscribe)
-                    }
                 }
-                if (null in subscriptions) {
-                    item {
-                        Text("未分類", Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    }
-                    items(subscriptions[null].orEmpty(), key = { "source:${it.url}" }) { source ->
-                        ManagedSubscription(source, onMove, onUnsubscribe)
-                    }
-                }
+            }
+            items(groupSources, key = { "source:${it.url}" }) { source ->
+                ManagedSubscription(source, onMove, onUnsubscribe)
             }
         }
     }
@@ -156,12 +138,13 @@ internal fun FolderManagementScreen(
 
 @Composable
 private fun ManagedSubscription(source: Source, onMove: (Source) -> Unit, onUnsubscribe: (Source) -> Unit) {
-    Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+    Surface(shape = RoundedCornerShape(25.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
         Row(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(source.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Text(source.title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Medium)
             IconButton(onClick = { onMove(source) }) {
                 Icon(FiidoIcons.Folder, "${source.title}のフォルダを変更")
             }
