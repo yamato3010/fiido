@@ -9,11 +9,11 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.unit.dp
 
 internal object FiidoIcons {
+    val Menu = icon("Menu", "M4 6H20M4 12H20M4 18H20")
     val DynamicFeed = icon("DynamicFeed", "M8 4H20V16H8ZM4 8V20H16M11 8H17M11 12H15")
     val Explore = icon("Explore", "M12 2A10 10 0 1 1 12 22A10 10 0 1 1 12 2ZM16 8L14 14L8 16L10 10Z")
     val BookmarkBorder = icon("BookmarkBorder", "M6 4H18V20L12 16L6 20Z")
     val Bookmark = icon("Bookmark", "M6 4H18V20L12 16L6 20Z", filled = true)
-    val RssFeed = icon("RssFeed", "M5 5A14 14 0 0 1 19 19M5 11A8 8 0 0 1 13 19M5 18V19")
     val Folder = icon("Folder", "M3 6H9L11 8H21V19H3Z")
     val Edit = icon("Edit", "M4 16L16 4L20 8L8 20H4ZM14 6L18 10")
     val Add = icon("Add", "M5 12H19M12 5V19")

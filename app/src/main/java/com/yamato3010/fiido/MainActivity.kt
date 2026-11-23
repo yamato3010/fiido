@@ -8,7 +8,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -21,6 +20,7 @@ import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -70,7 +70,7 @@ private enum class Destination(val title: String, val icon: ImageVector) {
 }
 
 @Composable
-private fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
+internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
     var library by remember { mutableStateOf(storage.load()) }
     var tab by rememberSaveable { mutableStateOf(Destination.Feed) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -86,6 +86,8 @@ private fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
     var addError by remember { mutableStateOf<String?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val homeState = rememberSaveableStateHolder()
     val sources = library.sources.associateBy { it.url }
 
     fun commit(next: Library): Boolean {
@@ -191,147 +193,177 @@ private fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
         return
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.surface,
-        snackbarHost = { SnackbarHost(snackbar) },
-        bottomBar = {
-            ShortNavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-                Destination.entries.forEach { destination ->
-                    ShortNavigationBarItem(
-                        selected = tab == destination,
-                        onClick = { tab = destination },
-                        icon = { Icon(destination.icon, contentDescription = null) },
-                        label = { Text(destination.title) }
-                    )
-                }
+    val bottomBar: @Composable () -> Unit = {
+        ShortNavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
+            Destination.entries.forEach { destination ->
+                ShortNavigationBarItem(
+                    selected = !showSources && tab == destination,
+                    onClick = { tab = destination; showSources = false },
+                    icon = { Icon(destination.icon, contentDescription = null) },
+                    label = { Text(destination.title) }
+                )
             }
+            ShortNavigationBarItem(
+                selected = showSources,
+                onClick = { showSources = true },
+                icon = { Icon(FiidoIcons.Folder, contentDescription = null) },
+                label = { Text("フォルダと購読") }
+            )
         }
-    ) { insets ->
-        BoxWithConstraints(
-            Modifier.padding(insets).fillMaxSize(),
-            contentAlignment = Alignment.TopCenter
+    }
+
+    if (showSources) {
+        BackHandler { showSources = false }
+        FolderManagementScreen(
+            library = library,
+            snackbar = snackbar,
+            bottomBar = bottomBar,
+            onBack = { showSources = false },
+            onCreate = { editingFolder = null; showFolderEditor = true },
+            onRename = { editingFolder = it; showFolderEditor = true },
+            onDelete = { deletingFolder = it },
+            onMove = { movingSourceUrl = it.url },
+            onUnsubscribe = { source ->
+                val remaining = library.copy(
+                    sources = library.sources.filterNot { it.url == source.url },
+                    stories = library.stories.filter { it.source != source.url || it.saved }
+                )
+                if (commit(remaining) && filter == "unfiled" &&
+                    remaining.sources.none { it.folder == null }) filter = "all"
+            }
+        )
+    } else homeState.SaveableStateProvider("home") {
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            drawerContent = {
+                FeedDrawer(
+                    drawerState = drawerState,
+                    library = library,
+                    selectedFilter = filter.takeIf { tab == Destination.Feed },
+                    onSelect = {
+                        filter = it
+                        tab = Destination.Feed
+                        scope.launch { drawerState.close() }
+                    }
+                )
+            }
         ) {
-            val width = minOf(maxWidth, 680.dp)
-            Column(Modifier.width(width).fillMaxHeight()) {
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
+            Scaffold(
+                containerColor = MaterialTheme.colorScheme.surface,
+                snackbarHost = { SnackbarHost(snackbar) },
+                bottomBar = bottomBar
+            ) { insets ->
+                BoxWithConstraints(
+                    Modifier.padding(insets).fillMaxSize(),
+                    contentAlignment = Alignment.TopCenter
                 ) {
-                    Surface(shape = RoundedCornerShape(15.dp), color = MaterialTheme.colorScheme.primary) {
-                        Box(Modifier.size(37.dp), contentAlignment = Alignment.Center) {
-                            Icon(FiidoIcons.RssFeed, null, Modifier.size(21.dp))
-                        }
-                    }
-                    Text("fiido", Modifier.padding(start = 9.dp).weight(1f),
-                        style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black,
-                        letterSpacing = (-1).sp)
-                    FilledTonalIconButton(onClick = { showSources = true }) {
-                        Icon(FiidoIcons.Folder, "フォルダと購読を管理")
-                    }
-                    Spacer(Modifier.width(6.dp))
-                    FilledIconButton(onClick = { addError = null; showAdd = true }) {
-                        Icon(FiidoIcons.Add, "フィードを追加")
-                    }
-                }
-                if (adding && !showAdd) LinearProgressIndicator(Modifier.fillMaxWidth())
-                val folderFilter = filter.takeIf { it.startsWith("folder:") }?.removePrefix("folder:")
-                val visibleSources = when {
-                    filter == "unfiled" -> library.sources.filter { it.folder == null }
-                    folderFilter != null -> library.sources.filter { it.folder == folderFilter }
-                    else -> library.sources
-                }.mapTo(HashSet()) { it.url }
-                val filtered = library.stories.filter { it.source in visibleSources && (filter != "unread" || !it.read) }
-                val saved = library.stories.filter { it.saved }
-                key(tab) {
-                    PullToRefreshBox(
-                        isRefreshing = refreshing && tab == Destination.Feed,
-                        onRefresh = { if (tab == Destination.Feed) refresh() },
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        LazyColumn(
-                            Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 26.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                    val width = minOf(maxWidth, 680.dp)
+                    Column(Modifier.width(width).fillMaxHeight()) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            item {
-                                val heading = when (tab) {
-                                    Destination.Feed -> "マイフィード"
-                                    Destination.Explore -> "見つける"
-                                    Destination.Saved -> "あとで読む"
-                                }
-                                val subtitle = when (tab) {
-                                    Destination.Feed -> "${visibleSources.size} 件の購読  ·  ${filtered.count { !it.read }} 件の未読"
-                                    Destination.Explore -> "興味のある配信元を見つけよう"
-                                    Destination.Saved -> "${saved.size} 件の記事"
-                                }
-                                Column(Modifier.padding(bottom = 5.dp)) {
-                                    if (tab == Destination.Feed) Text(
-                                        DateFormat.getDateInstance(DateFormat.LONG, Locale.JAPAN).format(Date()),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    Text(heading, fontSize = 40.sp, lineHeight = 49.sp, fontWeight = FontWeight.Black,
-                                        letterSpacing = (-1.4).sp)
-                                    Text(subtitle, style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
+                            IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                                Icon(FiidoIcons.Menu, "サイドメニューを開く")
                             }
-                            when (tab) {
-                                Destination.Feed -> {
-                                    if (library.sources.isEmpty() && library.folders.isEmpty()) {
-                                        item { Welcome { tab = Destination.Explore } }
-                                        item { RecommendationsHeading() }
-                                        items(recommendations.take(3), key = { it.url }) { source ->
-                                            SourceCard(source, source.url in sources, adding) { subscribe(source.url, source.folder) }
+                            Text("fiido", Modifier.padding(start = 9.dp).weight(1f),
+                                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black,
+                                letterSpacing = (-1).sp)
+                            FilledIconButton(onClick = { addError = null; showAdd = true }) {
+                                Icon(FiidoIcons.Add, "フィードを追加")
+                            }
+                        }
+                        if (adding && !showAdd) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        val folderFilter = filter.takeIf { it.startsWith("folder:") }?.removePrefix("folder:")
+                        val visibleSources = when {
+                            filter == "unfiled" -> library.sources.filter { it.folder == null }
+                            folderFilter != null -> library.sources.filter { it.folder == folderFilter }
+                            else -> library.sources
+                        }.mapTo(HashSet()) { it.url }
+                        val filtered = library.stories.filter { it.source in visibleSources && (filter != "unread" || !it.read) }
+                        val saved = library.stories.filter { it.saved }
+                        key(tab, filter.takeIf { tab == Destination.Feed }) {
+                            PullToRefreshBox(
+                                isRefreshing = refreshing && tab == Destination.Feed,
+                                onRefresh = { if (tab == Destination.Feed) refresh() },
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                LazyColumn(
+                                    Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 26.dp),
+                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    item {
+                                        val heading = when (tab) {
+                                            Destination.Feed -> when (filter) {
+                                                "unread" -> "未読"
+                                                "unfiled" -> "未分類"
+                                                else -> folderFilter ?: "マイフィード"
+                                            }
+                                            Destination.Explore -> "見つける"
+                                            Destination.Saved -> "あとで読む"
                                         }
-                                    } else {
-                                        item {
-                                            Row(Modifier.horizontalScroll(rememberScrollState()),
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                val options = listOf("all" to "すべて", "unread" to "未読") +
-                                                    library.folders.map { "folder:$it" to it } +
-                                                    if (library.sources.any { it.folder == null }) listOf("unfiled" to "未分類") else emptyList()
-                                                options.forEach { (id, label) ->
-                                                    FilterChip(filter == id, { filter = id }, { Text(label) },
-                                                        leadingIcon = if (id.startsWith("folder:")) {
-                                                            { Icon(FiidoIcons.Folder, null, Modifier.size(18.dp)) }
-                                                        } else null)
+                                        val subtitle = when (tab) {
+                                            Destination.Feed -> "${visibleSources.size} 件の購読  ·  ${filtered.count { !it.read }} 件の未読"
+                                            Destination.Explore -> "興味のある配信元を見つけよう"
+                                            Destination.Saved -> "${saved.size} 件の記事"
+                                        }
+                                        Column(Modifier.padding(bottom = 5.dp)) {
+                                            if (tab == Destination.Feed) Text(
+                                                DateFormat.getDateInstance(DateFormat.LONG, Locale.JAPAN).format(Date()),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Text(heading, fontSize = 40.sp, lineHeight = 49.sp, fontWeight = FontWeight.Black,
+                                                letterSpacing = (-1.4).sp)
+                                            Text(subtitle, style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                        }
+                                    }
+                                    when (tab) {
+                                        Destination.Feed -> {
+                                            if (library.sources.isEmpty() && filter == "all") {
+                                                item { Welcome { tab = Destination.Explore } }
+                                                item { RecommendationsHeading() }
+                                                items(recommendations.take(3), key = { it.url }) { source ->
+                                                    SourceCard(source, source.url in sources, adding) { subscribe(source.url, source.folder) }
+                                                }
+                                            } else {
+                                                if (filtered.isEmpty()) item {
+                                                    if (visibleSources.isEmpty() && folderFilter != null) {
+                                                        EmptyCard(FiidoIcons.Folder, "このフォルダに購読はありません",
+                                                            "下の「フォルダと購読」から購読を移動できます。")
+                                                    } else {
+                                                        EmptyCard(FiidoIcons.Inbox, "表示できる記事がありません",
+                                                            "下に引いてフィードを更新できます。")
+                                                    }
+                                                }
+                                                items(filtered, key = { it.id }) { story ->
+                                                    StoryCard(story, sources[story.source]?.title,
+                                                        { open(story) }, { updateStory(story.id) { it.copy(saved = !it.saved) } })
                                                 }
                                             }
                                         }
-                                        if (filtered.isEmpty()) item {
-                                            if (visibleSources.isEmpty() && folderFilter != null) {
-                                                EmptyCard(FiidoIcons.Folder, "このフォルダに購読はありません",
-                                                    "右上のフォルダから購読を移動できます。")
-                                            } else {
-                                                EmptyCard(FiidoIcons.Inbox, "表示できる記事がありません",
-                                                    "下に引いてフィードを更新できます。")
+                                        Destination.Explore -> {
+                                            item { Welcome("サイトを購読", "RSS・AtomのURLやサイトのURLから追加できます。", "URLを入力") {
+                                                addError = null
+                                                showAdd = true
+                                            } }
+                                            item { RecommendationsHeading() }
+                                            items(recommendations, key = { it.url }) { source ->
+                                                SourceCard(source, source.url in sources, adding) { subscribe(source.url, source.folder) }
                                             }
                                         }
-                                        items(filtered, key = { it.id }) { story ->
-                                            StoryCard(story, sources[story.source]?.title,
-                                                { open(story) }, { updateStory(story.id) { it.copy(saved = !it.saved) } })
+                                        Destination.Saved -> {
+                                            if (saved.isEmpty()) item {
+                                                EmptyCard(FiidoIcons.BookmarkBorder, "保存した記事はありません",
+                                                    "記事のしおりを押すと、ここから読み返せます。")
+                                            }
+                                            items(saved, key = { it.id }) { story ->
+                                                StoryCard(story, sources[story.source]?.title,
+                                                    { open(story) }, { updateStory(story.id) { it.copy(saved = !it.saved) } })
+                                            }
                                         }
-                                    }
-                                }
-                                Destination.Explore -> {
-                                    item { Welcome("サイトを購読", "RSS・AtomのURLやサイトのURLから追加できます。", "URLを入力") {
-                                        addError = null
-                                        showAdd = true
-                                    } }
-                                    item { RecommendationsHeading() }
-                                    items(recommendations, key = { it.url }) { source ->
-                                        SourceCard(source, source.url in sources, adding) { subscribe(source.url, source.folder) }
-                                    }
-                                }
-                                Destination.Saved -> {
-                                    if (saved.isEmpty()) item {
-                                        EmptyCard(FiidoIcons.BookmarkBorder, "保存した記事はありません",
-                                            "記事のしおりを押すと、ここから読み返せます。")
-                                    }
-                                    items(saved, key = { it.id }) { story ->
-                                        StoryCard(story, sources[story.source]?.title,
-                                            { open(story) }, { updateStory(story.id) { it.copy(saved = !it.saved) } })
                                     }
                                 }
                             }
@@ -412,70 +444,6 @@ private fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                     }) { Text("削除") }
                 },
                 dismissButton = { TextButton(onClick = { deletingFolder = null }) { Text("キャンセル") } }
-            )
-        }
-        showSources -> {
-            val groups = library.sources.groupBy { it.folder }
-            AlertDialog(
-                onDismissRequest = { showSources = false },
-                title = { Text("フォルダと購読") },
-                text = {
-                    Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
-                        TextButton(onClick = { editingFolder = null; showFolderEditor = true }) {
-                            Icon(FiidoIcons.Add, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text("新しいフォルダ")
-                        }
-                        if (library.sources.isEmpty() && library.folders.isEmpty()) {
-                            Text("購読中のフィードはありません。")
-                        }
-                        (library.folders + listOf<String?>(null)).forEach { folder ->
-                            val subscriptions = groups[folder].orEmpty()
-                            if (folder != null || subscriptions.isNotEmpty()) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    TextButton(onClick = {
-                                        filter = if (folder == null) "unfiled" else "folder:$folder"
-                                        tab = Destination.Feed
-                                        showSources = false
-                                    }, modifier = Modifier.weight(1f)) {
-                                        Text("${folder ?: "未分類"}  ·  ${subscriptions.size}", Modifier.weight(1f))
-                                    }
-                                    if (folder != null) {
-                                        IconButton(onClick = { editingFolder = folder; showFolderEditor = true }) {
-                                            Icon(FiidoIcons.Edit, "${folder}の名前を変更")
-                                        }
-                                        IconButton(onClick = { deletingFolder = folder }) {
-                                            Icon(FiidoIcons.RemoveCircleOutline, "${folder}を削除")
-                                        }
-                                    }
-                                }
-                                subscriptions.forEach { source ->
-                                    Row(
-                                        Modifier.fillMaxWidth().padding(start = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(source.title, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                                        IconButton(onClick = { movingSourceUrl = source.url }) {
-                                            Icon(FiidoIcons.Folder, "${source.title}のフォルダを変更")
-                                        }
-                                        IconButton(onClick = {
-                                            val remaining = library.copy(
-                                                sources = library.sources.filterNot { it.url == source.url },
-                                                stories = library.stories.filter { it.source != source.url || it.saved }
-                                            )
-                                            if (commit(remaining) && filter == "unfiled" &&
-                                                remaining.sources.none { it.folder == null }) filter = "all"
-                                        }) {
-                                            Icon(FiidoIcons.RemoveCircleOutline, "${source.title} の購読を解除")
-                                        }
-                                    }
-                                }
-                                HorizontalDivider()
-                            }
-                        }
-                    }
-                },
-                confirmButton = { TextButton(onClick = { showSources = false }) { Text("閉じる") } }
             )
         }
     }
