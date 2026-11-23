@@ -15,12 +15,29 @@ import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
 
-internal data class Source(val title: String, val url: String, val category: String = "その他")
+internal data class Source(val title: String, val url: String, val folder: String? = null)
 internal data class Story(
     val id: String, val source: String, val title: String, val link: String,
     val body: String, val date: Long, val read: Boolean = false, val saved: Boolean = false
 )
-internal data class Library(val sources: List<Source> = emptyList(), val stories: List<Story> = emptyList())
+internal data class Library(
+    val sources: List<Source> = emptyList(),
+    val stories: List<Story> = emptyList(),
+    val folders: List<String> = emptyList()
+) {
+    fun withFolder(name: String?) =
+        if (name == null || name in folders) this else copy(folders = folders + name)
+
+    fun renameFolder(previous: String, name: String) = copy(
+        folders = folders.map { if (it == previous) name else it },
+        sources = sources.map { if (it.folder == previous) it.copy(folder = name) else it }
+    )
+
+    fun deleteFolder(name: String) = copy(
+        folders = folders - name,
+        sources = sources.map { if (it.folder == name) it.copy(folder = null) else it }
+    )
+}
 
 internal val recommendations = listOf(
     Source("はてなブックマーク 人気エントリー", "https://b.hatena.ne.jp/hotentry/all.rss", "ニュース"),
@@ -37,22 +54,30 @@ internal class FeedStorage(context: Context) {
         val data = JSONObject(file.readFully().decodeToString())
         val sources = data.getJSONArray("sources")
         val stories = data.getJSONArray("stories")
+        val subscriptions = List(sources.length()) { i ->
+            val row = sources.getJSONArray(i)
+            val folder = if (row.isNull(2)) null else row.getString(2).trim().ifBlank { null }
+            Source(row.getString(0), row.getString(1), folder)
+        }
+        val storedFolders = data.optJSONArray("folders")
+        val folderNames = storedFolders?.let { names ->
+            List(names.length()) { names.getString(it) }
+        }.orEmpty()
         Library(
-            List(sources.length()) { i ->
-                val row = sources.getJSONArray(i)
-                Source(row.getString(0), row.getString(1), row.getString(2))
-            },
+            subscriptions,
             List(stories.length()) { i ->
                 val row = stories.getJSONArray(i)
                 Story(row.getString(0), row.getString(1), row.getString(2), row.getString(3),
                     row.getString(4), row.getLong(5), row.getBoolean(6), row.getBoolean(7))
-            }
+            },
+            (folderNames + subscriptions.mapNotNull { it.folder }).distinct()
         )
     }.getOrDefault(Library())
 
     fun save(library: Library) {
         val data = JSONObject()
-            .put("sources", JSONArray(library.sources.map { JSONArray(listOf(it.title, it.url, it.category)) }))
+            .put("folders", JSONArray(library.folders))
+            .put("sources", JSONArray(library.sources.map { JSONArray(listOf(it.title, it.url, it.folder)) }))
             .put("stories", JSONArray(library.stories.map {
                 JSONArray(listOf(it.id, it.source, it.title, it.link, it.body, it.date, it.read, it.saved))
             }))
@@ -68,7 +93,7 @@ internal class FeedStorage(context: Context) {
 }
 
 internal object FeedClient {
-    suspend fun fetch(input: String, category: String): Pair<Source, List<Story>> = withContext(Dispatchers.IO) {
+    suspend fun fetch(input: String, folder: String? = null): Pair<Source, List<Story>> = withContext(Dispatchers.IO) {
         val address = input.trim().let { if ("://" in it) it else "https://$it" }
         val (resolved, content) = download(URL(address))
         if (content.take(2048).contains(Regex("<(?:!doctype\\s+html|html)\\b", RegexOption.IGNORE_CASE))) {
@@ -81,9 +106,9 @@ internal object FeedClient {
                     else null
                 } ?: error("このページのRSSまたはAtomフィードが見つかりません")
             val (feedUrl, xml) = download(URL(resolved, href.replace("&amp;", "&")))
-            parse(feedUrl, xml, category)
+            parse(feedUrl, xml, folder)
         } else {
-            parse(resolved, content, category)
+            parse(resolved, content, folder)
         }
     }
 
@@ -116,7 +141,7 @@ internal object FeedClient {
         }
     }
 
-    private fun parse(url: URL, xml: String, category: String): Pair<Source, List<Story>> {
+    private fun parse(url: URL, xml: String, folder: String?): Pair<Source, List<Story>> {
         val parser = Xml.newPullParser()
         parser.setInput(xml.reader())
         var title = url.host
@@ -178,7 +203,7 @@ internal object FeedClient {
             }
             event = parser.next()
         }
-        return Source(title, sourceUrl, category) to stories.distinctBy { it.id }.take(100)
+        return Source(title, sourceUrl, folder) to stories.distinctBy { it.id }.take(100)
     }
 
     private fun plain(value: String): String =
