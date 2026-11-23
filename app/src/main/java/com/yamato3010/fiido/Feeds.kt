@@ -20,10 +20,13 @@ internal data class Story(
     val id: String, val source: String, val title: String, val link: String,
     val body: String, val date: Long, val read: Boolean = false, val saved: Boolean = false
 )
+internal data class FeedReminder(val id: String, val title: String, val dueAt: Long)
+
 internal data class Library(
     val sources: List<Source> = emptyList(),
     val stories: List<Story> = emptyList(),
-    val folders: List<String> = emptyList()
+    val folders: List<String> = emptyList(),
+    val reminders: List<FeedReminder> = emptyList()
 ) {
     fun withFolder(name: String?) =
         if (name == null || name in folders) this else copy(folders = folders + name)
@@ -50,7 +53,9 @@ internal val recommendations = listOf(
 internal class FeedStorage(context: Context) {
     private val file = AtomicFile(File(context.filesDir, "feeds.json"))
 
-    fun load(): Library = runCatching {
+    fun load(): Library = synchronized(lock) { readLibrary() }
+
+    private fun readLibrary(): Library = runCatching {
         val data = JSONObject(file.readFully().decodeToString())
         val sources = data.getJSONArray("sources")
         val stories = data.getJSONArray("stories")
@@ -63,6 +68,11 @@ internal class FeedStorage(context: Context) {
         val folderNames = storedFolders?.let { names ->
             List(names.length()) { names.getString(it) }
         }.orEmpty()
+        val storedReminders = data.optJSONArray("reminders")
+        val reminders = List(storedReminders?.length() ?: 0) { i ->
+            val row = checkNotNull(storedReminders).getJSONArray(i)
+            FeedReminder(row.getString(0), row.getString(1), row.getLong(2))
+        }
         Library(
             subscriptions,
             List(stories.length()) { i ->
@@ -70,13 +80,15 @@ internal class FeedStorage(context: Context) {
                 Story(row.getString(0), row.getString(1), row.getString(2), row.getString(3),
                     row.getString(4), row.getLong(5), row.getBoolean(6), row.getBoolean(7))
             },
-            (folderNames + subscriptions.mapNotNull { it.folder }).distinct()
+            (folderNames + subscriptions.mapNotNull { it.folder }).distinct(),
+            reminders
         )
     }.getOrDefault(Library())
 
-    fun save(library: Library) {
+    fun save(library: Library) = synchronized(lock) {
         val data = JSONObject()
             .put("folders", JSONArray(library.folders))
+            .put("reminders", JSONArray(library.reminders.map { JSONArray(listOf(it.id, it.title, it.dueAt)) }))
             .put("sources", JSONArray(library.sources.map { JSONArray(listOf(it.title, it.url, it.folder)) }))
             .put("stories", JSONArray(library.stories.map {
                 JSONArray(listOf(it.id, it.source, it.title, it.link, it.body, it.date, it.read, it.saved))
@@ -90,12 +102,25 @@ internal class FeedStorage(context: Context) {
             throw error
         }
     }
+
+    private companion object {
+        val lock = Any()
+    }
+}
+
+internal fun youtubeChannelFeed(url: URL): URL? {
+    if (url.protocol !in setOf("http", "https") ||
+        url.host.lowercase(Locale.ROOT) !in setOf("youtube.com", "www.youtube.com", "m.youtube.com")) return null
+    val channelId = Regex("""^/channel/(UC[A-Za-z0-9_-]{22})(?:/|$)""").find(url.path)?.groupValues?.get(1)
+        ?: return null
+    return URL("https://www.youtube.com/feeds/videos.xml?channel_id=$channelId")
 }
 
 internal object FeedClient {
     suspend fun fetch(input: String, folder: String? = null): Pair<Source, List<Story>> = withContext(Dispatchers.IO) {
         val address = input.trim().let { if ("://" in it) it else "https://$it" }
-        val (resolved, content) = download(URL(address))
+        val page = URL(address)
+        val (resolved, content) = download(youtubeChannelFeed(page) ?: page)
         if (content.take(2048).contains(Regex("<(?:!doctype\\s+html|html)\\b", RegexOption.IGNORE_CASE))) {
             val href = Regex("<link\\b[^>]+>", RegexOption.IGNORE_CASE).findAll(content)
                 .map { it.value }.firstNotNullOfOrNull { tag ->
@@ -141,9 +166,10 @@ internal object FeedClient {
         }
     }
 
-    private fun parse(url: URL, xml: String, folder: String?): Pair<Source, List<Story>> {
+    internal fun parse(url: URL, xml: String, folder: String?): Pair<Source, List<Story>> {
         val parser = Xml.newPullParser()
         parser.setInput(xml.reader())
+        val youtubeFeed = url.host == "www.youtube.com" && url.path == "/feeds/videos.xml"
         var title = url.host
         var entryDepth = 0
         var fieldDepth = 0
@@ -164,7 +190,10 @@ internal object FeedClient {
                     if (entryDepth == 0 && name in setOf("item", "entry")) {
                         entryDepth = parser.depth
                         values.clear()
-                    } else if (fieldDepth == 0 && (parser.depth == entryDepth + 1 && entryDepth > 0 ||
+                    } else if (fieldDepth == 0 && (entryDepth > 0 && (
+                            parser.depth == entryDepth + 1 && !(youtubeFeed && name == "group") ||
+                                youtubeFeed && parser.depth == entryDepth + 2 && name == "description"
+                            ) ||
                             entryDepth == 0 && parser.depth in 2..3 && name == "title")) {
                         fieldDepth = parser.depth
                         field = name

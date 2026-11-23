@@ -14,6 +14,7 @@ internal object FiidoIcons {
     val Explore = icon("Explore", "M12 2A10 10 0 1 1 12 22A10 10 0 1 1 12 2ZM16 8L14 14L8 16L10 10Z")
     val BookmarkBorder = icon("BookmarkBorder", "M6 4H18V20L12 16L6 20Z")
     val Bookmark = icon("Bookmark", "M6 4H18V20L12 16L6 20Z", filled = true)
+    val Reminder = icon("Reminder", "M4 17H20L18 14V9C18 6 15 4 12 4S6 6 6 9V14ZM10 20H14")
     val Folder = icon("Folder", "M3 6H9L11 8H21V19H3Z")
     val Edit = icon("Edit", "M4 16L16 4L20 8L8 20H4ZM14 6L18 10")
     val Add = icon("Add", "M5 12H19M12 5V19")

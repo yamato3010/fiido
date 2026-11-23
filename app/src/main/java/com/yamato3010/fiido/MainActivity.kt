@@ -29,6 +29,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -75,6 +76,7 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
     var tab by rememberSaveable { mutableStateOf(Destination.Feed) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var filter by rememberSaveable { mutableStateOf("all") }
+    var showReminders by rememberSaveable { mutableStateOf(false) }
     var showAdd by rememberSaveable { mutableStateOf(false) }
     var showSources by rememberSaveable { mutableStateOf(false) }
     var movingSourceUrl by rememberSaveable { mutableStateOf<String?>(null) }
@@ -89,11 +91,14 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val homeState = rememberSaveableStateHolder()
     val sources = library.sources.associateBy { it.url }
+    val context = LocalContext.current
+    val dueReminders = rememberDueReminders(library.reminders)
 
     fun commit(next: Library): Boolean {
         return try {
             storage.save(next)
             library = next
+            FeedWidgetProvider.refresh(context)
             true
         } catch (_: java.io.IOException) {
             scope.launch { snackbar.showSnackbar("端末への保存に失敗しました") }
@@ -269,6 +274,12 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                             Text("fiido", Modifier.padding(start = 9.dp).weight(1f),
                                 style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black,
                                 letterSpacing = (-1).sp)
+                            if (tab == Destination.Feed) {
+                                FilledTonalIconButton(onClick = { showReminders = true }) {
+                                    Icon(FiidoIcons.Reminder, "リマインダー")
+                                }
+                                Spacer(Modifier.width(6.dp))
+                            }
                             FilledIconButton(onClick = { addError = null; showAdd = true }) {
                                 Icon(FiidoIcons.Add, "フィードを追加")
                             }
@@ -322,6 +333,13 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                                     }
                                     when (tab) {
                                         Destination.Feed -> {
+                                            if (filter == "all") {
+                                                items(dueReminders, key = { "reminder:${it.id}" }) { reminder ->
+                                                    ReminderCard(reminder) {
+                                                        commit(library.copy(reminders = library.reminders - reminder))
+                                                    }
+                                                }
+                                            }
                                             if (library.sources.isEmpty() && filter == "all") {
                                                 item { Welcome { tab = Destination.Explore } }
                                                 item { RecommendationsHeading() }
@@ -345,7 +363,7 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                                             }
                                         }
                                         Destination.Explore -> {
-                                            item { Welcome("サイトを購読", "RSS・AtomのURLやサイトのURLから追加できます。", "URLを入力") {
+                                            item { Welcome("サイトを購読", "RSS・Atom、サイト、YouTubeチャンネルのURLを追加できます。", "URLを入力") {
                                                 addError = null
                                                 showAdd = true
                                             } }
@@ -372,6 +390,14 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                 }
             }
         }
+    }
+    if (showReminders) {
+        RemindersDialog(
+            reminders = library.reminders,
+            onDismiss = { showReminders = false },
+            onAdd = { commit(library.copy(reminders = library.reminders + it)) },
+            onRemove = { commit(library.copy(reminders = library.reminders - it)) }
+        )
     }
     if (showAdd) {
         AddDialog(library.folders, adding, addError, { if (!adding) showAdd = false }, ::subscribe)
@@ -630,7 +656,7 @@ private fun Reader(story: Story, source: String?, back: () -> Unit, save: () -> 
                     }, modifier = Modifier.padding(top = 20.dp)) {
                         Icon(FiidoIcons.OpenInNew, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("元の記事を開く")
+                        Text(if (story.source.startsWith("https://www.youtube.com/feeds/")) "YouTubeで開く" else "元の記事を開く")
                     }
                 }
             }
@@ -649,11 +675,11 @@ private fun AddDialog(
         title = { Text("フィードを追加") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                OutlinedTextField(url, { url = it }, label = { Text("サイトまたはフィードのURL") },
+                OutlinedTextField(url, { url = it }, label = { Text("サイト・フィード・YouTube") },
                     placeholder = { Text("https://example.com/feed") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     enabled = !adding, singleLine = true, isError = error != null,
-                    supportingText = error?.let { { Text(it) } })
+                    supportingText = { Text(error ?: "YouTubeはチャンネルのURLを入力") })
                 FolderPicker(folders, folder, { folder = it }, enabled = !adding)
                 if (adding) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
