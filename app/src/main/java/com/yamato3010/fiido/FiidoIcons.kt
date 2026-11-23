@@ -1,0 +1,49 @@
+package com.yamato3010.fiido
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.unit.dp
+
+internal object FiidoIcons {
+    val DynamicFeed = icon("DynamicFeed", "M8 4H20V16H8ZM4 8V20H16M11 8H17M11 12H15")
+    val Explore = icon("Explore", "M12 2A10 10 0 1 1 12 22A10 10 0 1 1 12 2ZM16 8L14 14L8 16L10 10Z")
+    val BookmarkBorder = icon("BookmarkBorder", "M6 4H18V20L12 16L6 20Z")
+    val Bookmark = icon("Bookmark", "M6 4H18V20L12 16L6 20Z", filled = true)
+    val RssFeed = icon("RssFeed", "M5 5A14 14 0 0 1 19 19M5 11A8 8 0 0 1 13 19M5 18V19")
+    val Tune = icon("Tune", "M4 7H8M12 7H20M8 4V10M4 17H13M17 17H20M17 14V20")
+    val Add = icon("Add", "M5 12H19M12 5V19")
+    val Inbox = icon("Inbox", "M3 14L6 5H18L21 14V20H3ZM3 14H9L10 16H14L15 14H21")
+    val RemoveCircleOutline = icon("RemoveCircleOutline", "M12 3A9 9 0 1 1 12 21A9 9 0 1 1 12 3ZM8 12H16")
+    val ArrowForward = icon("ArrowForward", "M4 12H19M13 6L19 12L13 18", autoMirror = true)
+    val ArrowBack = icon("ArrowBack", "M20 12H5M11 6L5 12L11 18", autoMirror = true)
+    val Newspaper = icon("Newspaper", "M4 5H20V19H4ZM7 8H11V12H7ZM14 8H17M14 12H17M7 16H17")
+    val Public = icon("Public", "M12 3A9 9 0 1 1 12 21A9 9 0 1 1 12 3ZM3 12H21M12 3A4 9 0 1 1 12 21A4 9 0 1 1 12 3Z")
+    val Code = icon("Code", "M8 7L3 12L8 17M16 7L21 12L16 17")
+    val Check = icon("Check", "M5 12L10 17L19 7")
+    val FormatSize = icon("FormatSize", "M3 10H11M7 10V19M10 5H21M15.5 5V19")
+    val Share = icon("Share", "M6 10A2 2 0 1 1 6 14A2 2 0 1 1 6 10ZM18 3A2 2 0 1 1 18 7A2 2 0 1 1 18 3ZM18 17A2 2 0 1 1 18 21A2 2 0 1 1 18 17ZM8 11L16 6M8 13L16 18")
+    val OpenInNew = icon("OpenInNew", "M12 5H5V19H19V12M14 5H19V10M19 5L11 13", autoMirror = true)
+
+    private fun icon(
+        name: String,
+        path: String,
+        filled: Boolean = false,
+        autoMirror: Boolean = false
+    ): ImageVector {
+        val ink = SolidColor(Color.Black)
+        return ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f, autoMirror = autoMirror)
+            .addPath(
+                pathData = PathParser().parsePathString(path).toNodes(),
+                fill = if (filled) ink else null,
+                stroke = if (filled) null else ink,
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            )
+            .build()
+    }
+}
