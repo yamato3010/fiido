@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun FeedOverview(
     library: Library,
+    onCreateFolder: () -> Unit,
     onFeed: (String) -> Unit,
     onExplore: () -> Unit,
     onSaved: () -> Unit
@@ -41,7 +42,17 @@ internal fun FeedOverview(
         item { OverviewRow("あとで読む", FiidoIcons.BookmarkBorder, onClick = onSaved) }
         item { OverviewRow("見つける", FiidoIcons.Explore, last = true, onClick = onExplore) }
 
-        if (folders.isNotEmpty()) item { OverviewSectionHeading("フォルダ") }
+        item {
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("フォルダ", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold)
+                TextButton(onClick = onCreateFolder) {
+                    Icon(FiidoIcons.Add, null, Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("新しいフォルダ")
+                }
+            }
+        }
         itemsIndexed(folders, key = { _, folder -> folder?.let { "folder:$it" } ?: "unfiled" }) { index, folder ->
             OverviewRow(
                 title = folder ?: "未分類",

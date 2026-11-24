@@ -2,21 +2,27 @@ package com.yamato3010.fiido
 
 import android.content.ContextWrapper
 import androidx.activity.ComponentActivity
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isNotSelected
+import androidx.compose.ui.test.isOff
+import androidx.compose.ui.test.isOn
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.yamato3010.fiido.ui.theme.FiidoTheme
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,7 +34,7 @@ class FolderNavigationTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
-    fun drawerOpensTheSelectedFeedAndManagementReturnsToIt() {
+    fun overviewOpensFeedsAndFolderSettingsChangeMembership() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val directory = File(context.cacheDir, "fiido-navigation-${UUID.randomUUID()}")
         check(directory.mkdir())
@@ -56,29 +62,15 @@ class FolderNavigationTest {
             compose.onNodeWithText("Science headline").assertIsDisplayed()
             compose.onNodeWithText("News headline").assertDoesNotExist()
 
-            compose.onNodeWithText("フォルダと購読").performClick()
-            compose.onNodeWithText("新しいフォルダ").assertIsDisplayed()
-            compose.onNodeWithContentDescription("フィードを追加").assertIsDisplayed()
-            compose.onNodeWithText("Science headline").assertDoesNotExist()
-
-            val collapsed = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "折りたたみ済み")
-            val expanded = SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "展開済み")
-            compose.onNodeWithText("Science source").assertDoesNotExist()
-            compose.onNode(hasText("科学") and collapsed).performClick()
-            compose.onNodeWithText("Science source").assertIsDisplayed()
-            compose.onNodeWithText("News source").assertDoesNotExist()
-            compose.onNode(hasText("科学") and expanded).performClick()
-            compose.onNodeWithText("Science source").assertDoesNotExist()
-
             compose.onNode(hasText("フィード") and hasClickAction()).performClick()
-            compose.onNodeWithText("Science headline").assertIsDisplayed()
-            compose.onNodeWithText("News headline").assertDoesNotExist()
-
-            compose.onNodeWithText("フォルダと購読").performClick()
-            compose.onNodeWithContentDescription("サイドメニューを開く").performClick()
-            compose.onNode(hasText("ニュース") and isNotSelected()).performClick()
             compose.onNodeWithText("News headline").assertIsDisplayed()
-            compose.onNodeWithText("新しいフォルダ").assertDoesNotExist()
+            compose.onNodeWithText("Science headline").assertIsDisplayed()
+
+            compose.onNodeWithContentDescription("サイドメニューを開く").performClick()
+            compose.onNode(hasText("科学") and hasClickAction()).performClick()
+            compose.onNodeWithContentDescription("サイドメニューを開く").performClick()
+            compose.onNode(hasText("マイフィード") and isNotSelected()).performClick()
+            compose.onNodeWithText("News headline").assertIsDisplayed()
 
             compose.onNodeWithContentDescription("サイドメニューを開く").performClick()
             compose.onNode(hasText("すべて") and isNotSelected()).performClick()
@@ -94,9 +86,32 @@ class FolderNavigationTest {
 
             compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             compose.onNodeWithTag("feed-overview").performScrollToNode(hasText("News source"))
-            compose.onNodeWithText("News source").performClick()
+            compose.onNodeWithText("News source").performSemanticsAction(SemanticsActions.OnClick)
             compose.onNodeWithText("News headline").assertIsDisplayed()
             compose.onNodeWithText("Science headline").assertDoesNotExist()
+
+            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            compose.onNodeWithTag("feed-overview").performScrollToNode(hasText("新しいフォルダ"))
+            compose.onNodeWithText("新しいフォルダ").performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNodeWithText("フォルダ名").performTextInput("調べもの")
+            compose.onNodeWithText("作成").performClick()
+            compose.onNodeWithTag("feed-overview").performScrollToNode(hasText("調べもの"))
+            compose.onNodeWithTag("feed-overview").assertIsDisplayed()
+            compose.onNode(hasText("調べもの") and hasAnyAncestor(hasTestTag("feed-overview")))
+                .performSemanticsAction(SemanticsActions.OnClick)
+
+            compose.onNodeWithContentDescription("フォルダ設定").performClick()
+            compose.onNode(hasText("Science source") and isOff()).performClick()
+            compose.onNodeWithText("保存").performClick()
+            compose.onNodeWithText("Science headline").assertIsDisplayed()
+            compose.onNodeWithText("News headline").assertDoesNotExist()
+            assertEquals("調べもの", storage.load().sources.single { it.url == science.url }.folder)
+
+            compose.onNodeWithContentDescription("フォルダ設定").performClick()
+            compose.onNode(hasText("Science source") and isOn()).performClick()
+            compose.onNodeWithText("保存").performClick()
+            compose.onNodeWithText("このフォルダに購読はありません").assertIsDisplayed()
+            assertEquals(null, storage.load().sources.single { it.url == science.url }.folder)
         } finally {
             directory.deleteRecursively()
         }
