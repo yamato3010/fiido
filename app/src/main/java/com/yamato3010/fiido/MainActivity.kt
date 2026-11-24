@@ -43,6 +43,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
 import java.text.DateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
@@ -76,6 +77,7 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
     var tab by rememberSaveable { mutableStateOf(Destination.Feed) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var filter by rememberSaveable { mutableStateOf("all") }
+    var returnToOverview by rememberSaveable { mutableStateOf(false) }
     var showReminders by rememberSaveable { mutableStateOf(false) }
     var showAdd by rememberSaveable { mutableStateOf(false) }
     var showSources by rememberSaveable { mutableStateOf(false) }
@@ -138,6 +140,7 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                     showAdd = false
                     showSources = false
                     filter = "all"
+                    returnToOverview = false
                     tab = Destination.Feed
                     launch { snackbar.showSnackbar("${source.title} を購読しました") }
                 } else {
@@ -204,7 +207,11 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
             Destination.entries.forEach { destination ->
                 ShortNavigationBarItem(
                     selected = !showSources && tab == destination,
-                    onClick = { tab = destination; showSources = false },
+                    onClick = {
+                        if (tab != destination) returnToOverview = false
+                        tab = destination
+                        showSources = false
+                    },
                     icon = { Icon(destination.icon, contentDescription = null) },
                     label = { Text(destination.title) }
                 )
@@ -218,7 +225,15 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
         }
     }
 
-    BackHandler(enabled = showSources && drawerState.isClosed) { showSources = false }
+    BackHandler(enabled = (showSources || returnToOverview) && drawerState.isClosed) {
+        if (showSources) {
+            showSources = false
+        } else {
+            filter = "overview"
+            tab = Destination.Feed
+            returnToOverview = false
+        }
+    }
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -228,6 +243,7 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                 selectedFilter = filter.takeIf { !showSources && tab == Destination.Feed },
                 onSelect = {
                     filter = it
+                    returnToOverview = false
                     tab = Destination.Feed
                     showSources = false
                     scope.launch { drawerState.close() }
@@ -279,18 +295,36 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                                     sources = library.sources.filterNot { it.url == source.url },
                                     stories = library.stories.filter { it.source != source.url || it.saved }
                                 )
-                                if (commit(remaining) && filter == "unfiled" &&
-                                    remaining.sources.none { it.folder == null }) filter = "all"
+                                if (commit(remaining) && (filter == "source:${source.url}" ||
+                                    filter == "unfiled" && remaining.sources.none { it.folder == null })) {
+                                    filter = "all"
+                                }
                             }
                         )
+                    } else if (tab == Destination.Feed && filter == "overview") {
+                        homeState.SaveableStateProvider("overview") {
+                            FeedOverview(
+                                library,
+                                onFeed = { filter = it; returnToOverview = true },
+                                onExplore = { tab = Destination.Explore; returnToOverview = true },
+                                onSaved = { tab = Destination.Saved; returnToOverview = true }
+                            )
+                        }
                     } else homeState.SaveableStateProvider("home") {
+                        val sourceFilter = filter.takeIf { it.startsWith("source:") }?.removePrefix("source:")
                         val folderFilter = filter.takeIf { it.startsWith("folder:") }?.removePrefix("folder:")
                         val visibleSources = when {
                             filter == "unfiled" -> library.sources.filter { it.folder == null }
+                            sourceFilter != null -> listOfNotNull(sources[sourceFilter])
                             folderFilter != null -> library.sources.filter { it.folder == folderFilter }
                             else -> library.sources
                         }.mapTo(HashSet()) { it.url }
-                        val filtered = library.stories.filter { it.source in visibleSources && (filter != "unread" || !it.read) }
+                        val today = if (filter == "daily") todayPublicationTimes() else null
+                        val filtered = library.stories.filter { story ->
+                            story.source in visibleSources &&
+                                (filter != "unread" || !story.read) &&
+                                (today == null || story.date in today)
+                        }
                         val saved = library.stories.filter { it.saved }
                         key(tab, filter.takeIf { tab == Destination.Feed }) {
                             PullToRefreshBox(
@@ -306,9 +340,10 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                                     item {
                                         val heading = when (tab) {
                                             Destination.Feed -> when (filter) {
+                                                "daily" -> "デイリーアップデート"
                                                 "unread" -> "未読"
                                                 "unfiled" -> "未分類"
-                                                else -> folderFilter ?: "マイフィード"
+                                                else -> sources[sourceFilter]?.title ?: folderFilter ?: "マイフィード"
                                             }
                                             Destination.Explore -> "見つける"
                                             Destination.Saved -> "あとで読む"
@@ -343,6 +378,9 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                                                     if (visibleSources.isEmpty() && folderFilter != null) {
                                                         EmptyCard(FiidoIcons.Folder, "このフォルダに購読はありません",
                                                             "下の「フォルダと購読」から購読を移動できます。")
+                                                    } else if (filter == "daily") {
+                                                        EmptyCard(FiidoIcons.Calendar, "今日の記事はまだありません",
+                                                            "下に引いてフィードを更新できます。")
                                                     } else {
                                                         EmptyCard(FiidoIcons.Inbox, "表示できる記事がありません",
                                                             "下に引いてフィードを更新できます。")
@@ -465,6 +503,18 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
             )
         }
     }
+}
+
+private fun todayPublicationTimes(): LongRange {
+    val day = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    val start = day.timeInMillis
+    day.add(Calendar.DAY_OF_MONTH, 1)
+    return start until day.timeInMillis
 }
 
 internal val tabContentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 26.dp)
