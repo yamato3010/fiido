@@ -13,7 +13,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -61,14 +60,14 @@ internal fun FolderMembershipSheet(
                     .padding(start = 20.dp, end = 20.dp, bottom = 12.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(shape = RoundedCornerShape(20.dp), color = colors.primaryContainer) {
+                    Surface(shape = MaterialTheme.shapes.medium, color = colors.primaryContainer) {
                         Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
                             Icon(FiidoIcons.Folder, contentDescription = null)
                         }
                     }
                     Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                         Text("フォルダ設定", style = MaterialTheme.typography.labelLarge, color = colors.primary)
-                        Text(folder, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black,
+                        Text(folder, style = MaterialTheme.typography.headlineSmall,
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     Box {
@@ -159,7 +158,7 @@ private fun MembershipRow(
         label = "選択背景"
     )
     val corner by animateDpAsState(
-        if (checked) 24.dp else 16.dp,
+        if (checked) 28.dp else 14.dp,
         animationSpec = motion.fastSpatialSpec(),
         label = "選択形状"
     )

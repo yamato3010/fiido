@@ -16,6 +16,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 internal fun FeedOverview(
     library: Library,
+    contentPadding: PaddingValues,
     onCreateFolder: () -> Unit,
     onFeed: (String) -> Unit,
     onExplore: () -> Unit,
@@ -25,11 +26,16 @@ internal fun FeedOverview(
     val folders: List<String?> = if (null in folderCounts) library.folders + listOf(null) else library.folders
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("feed-overview"),
-        contentPadding = tabContentPadding,
+        contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         item {
-            TabHeading("すべて", "${library.folders.size} 件のフォルダ  ·  ${library.sources.size} 件の購読")
+            TabHeading(
+                "すべて",
+                "${library.folders.size} 件のフォルダ  ·  ${library.sources.size} 件の購読",
+                FiidoIcons.Folder,
+                containerColor = MaterialTheme.colorScheme.secondaryContainer
+            )
         }
         item {
             OverviewRow("すべてのフィード", FiidoIcons.DynamicFeed, "既読の記事も含めて表示",
@@ -46,7 +52,7 @@ internal fun FeedOverview(
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("フォルダ", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold)
-                TextButton(onClick = onCreateFolder) {
+                FilledTonalButton(onClick = onCreateFolder) {
                     Icon(FiidoIcons.Add, null, Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("新しいフォルダ")
@@ -94,8 +100,8 @@ private fun OverviewRow(
     last: Boolean = false,
     onClick: () -> Unit
 ) {
-    val top = if (first) 24.dp else 8.dp
-    val bottom = if (last) 24.dp else 8.dp
+    val top = if (first) 28.dp else 8.dp
+    val bottom = if (last) 28.dp else 8.dp
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(top, top, bottom, bottom),
@@ -105,7 +111,14 @@ private fun OverviewRow(
             Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+            Surface(
+                shape = MaterialTheme.shapes.small,
+                color = MaterialTheme.colorScheme.primaryContainer
+            ) {
+                Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) {
+                    Icon(icon, null, Modifier.size(20.dp))
+                }
+            }
             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                 Text(title, style = MaterialTheme.typography.titleMedium)
                 subtitle?.let {

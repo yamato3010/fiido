@@ -13,16 +13,19 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -31,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -73,6 +77,7 @@ private enum class Destination(val title: String, val icon: ImageVector) {
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
     var library by remember { mutableStateOf(storage.load()) }
     var tab by rememberSaveable { mutableStateOf(Destination.Feed) }
@@ -204,20 +209,45 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
         return
     }
 
+    val showingOverview = tab == Destination.Feed && filter == "overview"
     val bottomBar: @Composable () -> Unit = {
-        ShortNavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer) {
-            Destination.entries.forEach { destination ->
-                ShortNavigationBarItem(
-                    selected = tab == destination,
-                    onClick = {
-                        returnToOverview = false
-                        sourceParentFolder = null
-                        if (destination == Destination.Feed) filter = "all"
-                        tab = destination
-                    },
-                    icon = { Icon(destination.icon, contentDescription = null) },
-                    label = { Text(destination.title) }
-                )
+        Box(
+            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            ShortNavigationBar(
+                modifier = Modifier.widthIn(max = 656.dp)
+                    .shadow(6.dp, MaterialTheme.shapes.extraLarge)
+                    .clip(MaterialTheme.shapes.extraLarge),
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                windowInsets = WindowInsets(0, 0, 0, 0)
+            ) {
+                Destination.entries.forEach { destination ->
+                    ShortNavigationBarItem(
+                        selected = tab == destination && !showingOverview,
+                        onClick = {
+                            returnToOverview = false
+                            sourceParentFolder = null
+                            if (destination == Destination.Feed) filter = "all"
+                            tab = destination
+                        },
+                        icon = { Icon(destination.icon, contentDescription = null) },
+                        label = { Text(destination.title) }
+                    )
+                    if (destination == Destination.Feed) {
+                        ShortNavigationBarItem(
+                            selected = showingOverview,
+                            onClick = {
+                                returnToOverview = false
+                                sourceParentFolder = null
+                                filter = "overview"
+                                tab = Destination.Feed
+                            },
+                            icon = { Icon(FiidoIcons.Folder, contentDescription = null) },
+                            label = { Text("すべて") }
+                        )
+                    }
+                }
             }
         }
     }
@@ -257,8 +287,20 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = bottomBar
         ) { insets ->
+            val direction = LocalLayoutDirection.current
+            val viewportPadding = PaddingValues(
+                start = insets.calculateStartPadding(direction),
+                top = insets.calculateTopPadding(),
+                end = insets.calculateEndPadding(direction)
+            )
+            val tabContentPadding = PaddingValues(
+                start = 22.dp,
+                end = 22.dp,
+                top = 12.dp,
+                bottom = insets.calculateBottomPadding() + 18.dp
+            )
             BoxWithConstraints(
-                Modifier.padding(insets).fillMaxSize(),
+                Modifier.padding(viewportPadding).consumeWindowInsets(viewportPadding).fillMaxSize(),
                 contentAlignment = Alignment.TopCenter
             ) {
                 val width = minOf(maxWidth, 680.dp)
@@ -267,12 +309,11 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                         Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = { scope.launch { drawerState.open() } }) {
+                        FilledTonalIconButton(onClick = { scope.launch { drawerState.open() } }) {
                             Icon(FiidoIcons.Menu, "サイドメニューを開く")
                         }
                         Text("fiido", Modifier.padding(start = 9.dp).weight(1f),
-                            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black,
-                            letterSpacing = (-1).sp)
+                            style = MaterialTheme.typography.headlineSmall, letterSpacing = (-1).sp)
                         if (tab == Destination.Feed) {
                             FilledTonalIconButton(onClick = { showReminders = true }) {
                                 Icon(FiidoIcons.Reminder, "リマインダー")
@@ -295,11 +336,14 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                             }
                         }
                     }
-                    if (adding && !showAdd) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    if (tab == Destination.Feed && filter == "overview") {
+                    if (adding && !showAdd) {
+                        LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 22.dp))
+                    }
+                    if (showingOverview) {
                         homeState.SaveableStateProvider("overview") {
                             FeedOverview(
                                 library,
+                                contentPadding = tabContentPadding,
                                 onCreateFolder = { editingFolder = null; showFolderEditor = true },
                                 onFeed = { filter = it; returnToOverview = true },
                                 onExplore = { tab = Destination.Explore; returnToOverview = true },
@@ -323,10 +367,21 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                         }
                         val saved = library.stories.filter { it.saved }
                         key(tab, filter.takeIf { tab == Destination.Feed }) {
+                            val pullState = rememberPullToRefreshState()
+                            val isFeedRefreshing = refreshing && tab == Destination.Feed
                             PullToRefreshBox(
-                                isRefreshing = refreshing && tab == Destination.Feed,
-                                onRefresh = { if (tab == Destination.Feed) refresh() },
-                                modifier = Modifier.fillMaxSize()
+                                isRefreshing = isFeedRefreshing,
+                                onRefresh = { refresh() },
+                                enabled = tab == Destination.Feed && library.sources.isNotEmpty(),
+                                modifier = Modifier.fillMaxSize(),
+                                state = pullState,
+                                indicator = {
+                                    PullToRefreshDefaults.LoadingIndicator(
+                                        state = pullState,
+                                        isRefreshing = isFeedRefreshing,
+                                        modifier = Modifier.align(Alignment.TopCenter)
+                                    )
+                                }
                             ) {
                                 LazyColumn(
                                     Modifier.fillMaxSize(),
@@ -352,7 +407,29 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                                         val date = if (tab == Destination.Feed) {
                                             DateFormat.getDateInstance(DateFormat.LONG, Locale.JAPAN).format(Date())
                                         } else null
-                                        TabHeading(heading, subtitle, date)
+                                        val headingIcon = when (tab) {
+                                            Destination.Feed -> when (filter) {
+                                                "daily" -> FiidoIcons.Calendar
+                                                "unread" -> FiidoIcons.Inbox
+                                                else -> if (folderFilter != null || filter == "unfiled") {
+                                                    FiidoIcons.Folder
+                                                } else if (sourceFilter != null) {
+                                                    FiidoIcons.Newspaper
+                                                } else {
+                                                    tab.icon
+                                                }
+                                            }
+                                            else -> tab.icon
+                                        }
+                                        val palette = MaterialTheme.colorScheme
+                                        TabHeading(
+                                            heading, subtitle, headingIcon, date,
+                                            containerColor = when (tab) {
+                                                Destination.Feed -> palette.primaryContainer
+                                                Destination.Explore -> palette.tertiaryContainer
+                                                Destination.Saved -> palette.secondaryContainer
+                                            }
+                                        )
                                     }
                                     when (tab) {
                                         Destination.Feed -> {
@@ -561,17 +638,34 @@ private fun todayPublicationTimes(): LongRange {
     return start until day.timeInMillis
 }
 
-internal val tabContentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 12.dp, bottom = 26.dp)
-
 @Composable
-internal fun TabHeading(title: String, subtitle: String, eyebrow: String? = null) {
-    Column(Modifier.padding(bottom = 5.dp)) {
-        eyebrow?.let {
-            Text(it, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+internal fun TabHeading(
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    eyebrow: String? = null,
+    containerColor: Color = MaterialTheme.colorScheme.primaryContainer
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        shape = RoundedCornerShape(36.dp, 36.dp, 36.dp, 14.dp),
+        color = containerColor
+    ) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface) {
+                    Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                        Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
+                    }
+                }
+                eyebrow?.let { Text(it, style = MaterialTheme.typography.labelLarge) }
+            }
+            Text(title, style = MaterialTheme.typography.displaySmall)
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium)
         }
-        Text(title, style = MaterialTheme.typography.displaySmall, fontSize = 40.sp, lineHeight = 49.sp,
-            fontWeight = FontWeight.Black, letterSpacing = (-1.4).sp)
-        Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -635,7 +729,7 @@ private fun PaperIllustration(modifier: Modifier) {
 @Composable
 private fun SourceCard(source: Source, subscribed: Boolean, adding: Boolean, onClick: () -> Unit) {
     val palette = MaterialTheme.colorScheme
-    Surface(shape = RoundedCornerShape(25.dp), color = palette.surfaceContainer) {
+    Surface(shape = MaterialTheme.shapes.large, color = palette.surfaceContainer) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically) {
             val accent = when (source.folder) {
@@ -643,7 +737,7 @@ private fun SourceCard(source: Source, subscribed: Boolean, adding: Boolean, onC
                 "テクノロジー" -> palette.primaryContainer
                 else -> palette.secondaryContainer
             }
-            Surface(shape = RoundedCornerShape(16.dp), color = accent) {
+            Surface(shape = MaterialTheme.shapes.medium, color = accent) {
                 Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
                     Icon(when (source.folder) {
                         "ニュース" -> FiidoIcons.Newspaper
@@ -667,14 +761,24 @@ private fun SourceCard(source: Source, subscribed: Boolean, adding: Boolean, onC
 @Composable
 private fun StoryCard(story: Story, title: String?, open: () -> Unit, toggleSaved: () -> Unit) {
     val palette = MaterialTheme.colorScheme
-    val color by animateColorAsState(if (story.read) palette.surfaceContainer else palette.secondaryContainer, label = "既読")
-    Surface(onClick = open, shape = RoundedCornerShape(26.dp, 26.dp, 26.dp, 10.dp), color = color) {
+    val color by animateColorAsState(
+        if (story.read) palette.surfaceContainerLow else palette.secondaryContainer,
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        label = "既読"
+    )
+    val contentColor = if (story.read) palette.onSurface else palette.onSecondaryContainer
+    Surface(
+        onClick = open,
+        shape = if (story.read) MaterialTheme.shapes.medium else RoundedCornerShape(28.dp, 28.dp, 28.dp, 12.dp),
+        color = color,
+        contentColor = contentColor
+    ) {
         Row(Modifier.fillMaxWidth().padding(start = 17.dp, top = 14.dp, bottom = 14.dp, end = 5.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 val date = if (story.date > 0) DateFormat.getDateInstance(DateFormat.MEDIUM, Locale.JAPAN).format(Date(story.date)) else ""
                 Text(listOfNotNull(title, date.takeIf { it.isNotEmpty() }).joinToString("  ·  "),
-                    style = MaterialTheme.typography.labelMedium, color = palette.primary, maxLines = 1,
+                    style = MaterialTheme.typography.labelMedium, maxLines = 1,
                     overflow = TextOverflow.Ellipsis)
                 Text(story.title, Modifier.padding(top = 5.dp), style = MaterialTheme.typography.titleMedium,
                     fontWeight = if (story.read) FontWeight.Medium else FontWeight.Bold,
@@ -685,9 +789,14 @@ private fun StoryCard(story: Story, title: String?, open: () -> Unit, toggleSave
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun BookmarkButton(saved: Boolean, onClick: () -> Unit) {
-    IconButton(onClick = onClick) {
+    FilledTonalIconToggleButton(
+        checked = saved,
+        onCheckedChange = { onClick() },
+        shapes = IconButtonDefaults.toggleableShapes()
+    ) {
         Icon(if (saved) FiidoIcons.Bookmark else FiidoIcons.BookmarkBorder,
             if (saved) "保存を解除" else "記事を保存")
     }
@@ -695,9 +804,9 @@ private fun BookmarkButton(saved: Boolean, onClick: () -> Unit) {
 
 @Composable
 internal fun EmptyCard(icon: ImageVector, title: String, caption: String) {
-    Surface(shape = RoundedCornerShape(30.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+    Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer) {
+            Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.primaryContainer) {
                 Box(Modifier.size(56.dp), contentAlignment = Alignment.Center) { Icon(icon, null) }
             }
             Spacer(Modifier.height(12.dp))
@@ -718,6 +827,9 @@ private fun Reader(story: Story, source: String?, back: () -> Unit, save: () -> 
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                ),
                 title = { Text("リーダー") },
                 navigationIcon = { IconButton(onClick = back) { Icon(FiidoIcons.ArrowBack, "戻る") } },
                 actions = {
@@ -734,16 +846,23 @@ private fun Reader(story: Story, source: String?, back: () -> Unit, save: () -> 
     ) { insets ->
         BoxWithConstraints(Modifier.padding(insets).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
             Column(Modifier.width(minOf(maxWidth, 670.dp)).verticalScroll(rememberScrollState()).padding(24.dp)) {
-                source?.let {
-                    Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.extraLarge,
+                    color = MaterialTheme.colorScheme.primaryContainer
+                ) {
+                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        source?.let { Text(it, style = MaterialTheme.typography.labelLarge) }
+                        Text(story.title, style = MaterialTheme.typography.headlineLarge)
+                        if (story.date > 0) {
+                            Text(
+                                DateFormat.getDateInstance(DateFormat.LONG, Locale.JAPAN).format(Date(story.date)),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
                 }
-                Text(story.title, Modifier.padding(vertical = 12.dp), style = MaterialTheme.typography.headlineLarge,
-                    fontWeight = FontWeight.ExtraBold)
-                if (story.date > 0) {
-                    Text(DateFormat.getDateInstance(DateFormat.LONG, Locale.JAPAN).format(Date(story.date)),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                HorizontalDivider(Modifier.padding(vertical = 20.dp))
+                Spacer(Modifier.height(24.dp))
                 Text(story.body.ifBlank { "このフィードには記事本文が含まれていません。" },
                     fontSize = fontSize.sp, lineHeight = (fontSize * 1.65f).sp)
                 if (story.link.isNotBlank()) {
@@ -765,6 +884,7 @@ private fun Reader(story: Story, source: String?, back: () -> Unit, save: () -> 
 }
 
 @Composable
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 private fun AddDialog(
     folders: List<String>, adding: Boolean, error: String?, dismiss: () -> Unit, add: (String, String?) -> Unit
 ) {
@@ -781,7 +901,7 @@ private fun AddDialog(
                     enabled = !adding, singleLine = true, isError = error != null,
                     supportingText = { Text(error ?: "YouTubeはチャンネルのURLを入力") })
                 FolderPicker(folders, folder, { folder = it }, enabled = !adding)
-                if (adding) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if (adding) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
             }
         },
         confirmButton = {
@@ -798,7 +918,7 @@ private fun AddDialog(
 private fun FolderPicker(folders: List<String>, selected: String?, select: (String?) -> Unit, enabled: Boolean = true) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        OutlinedButton(onClick = { expanded = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+        FilledTonalButton(onClick = { expanded = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
             Icon(FiidoIcons.Folder, null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text("フォルダ：${selected ?: "未分類"}", Modifier.weight(1f))

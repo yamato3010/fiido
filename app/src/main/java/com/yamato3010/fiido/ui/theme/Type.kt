@@ -1,34 +1,24 @@
 package com.yamato3010.fiido.ui.theme
 
 import androidx.compose.material3.Typography
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 
-// Set of Material typography styles to start with
-val Typography = Typography(
-    bodyLarge = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Normal,
-        fontSize = 16.sp,
-        lineHeight = 24.sp,
-        letterSpacing = 0.5.sp
-    )
-    /* Other default text styles to override
-    titleLarge = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Normal,
-        fontSize = 22.sp,
-        lineHeight = 28.sp,
-        letterSpacing = 0.sp
+private val defaults = Typography()
+
+internal val FiidoTypography = Typography(
+    displaySmall = defaults.displaySmall.copy(
+        fontSize = 38.sp,
+        lineHeight = 47.sp,
+        fontWeight = FontWeight.Black,
+        letterSpacing = (-0.8).sp
     ),
-    labelSmall = TextStyle(
-        fontFamily = FontFamily.Default,
-        fontWeight = FontWeight.Medium,
-        fontSize = 11.sp,
-        lineHeight = 16.sp,
-        letterSpacing = 0.5.sp
-    )
-    */
+    headlineLarge = defaults.headlineLarge.copy(
+        fontWeight = FontWeight.ExtraBold,
+        lineHeight = 42.sp
+    ),
+    headlineSmall = defaults.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+    titleLarge = defaults.titleLarge.copy(fontWeight = FontWeight.Bold),
+    titleMedium = defaults.titleMedium.copy(fontWeight = FontWeight.SemiBold, lineHeight = 24.sp),
+    labelLarge = defaults.labelLarge.copy(fontWeight = FontWeight.Bold)
 )

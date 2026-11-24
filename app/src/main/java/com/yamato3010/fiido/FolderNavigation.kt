@@ -3,11 +3,11 @@ package com.yamato3010.fiido
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -18,7 +18,11 @@ internal fun FeedDrawer(
     onSelect: (String) -> Unit
 ) {
     val counts = library.sources.groupingBy { it.folder }.eachCount()
-    ModalDrawerSheet(drawerState = drawerState) {
+    ModalDrawerSheet(
+        drawerState = drawerState,
+        drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        drawerShape = RoundedCornerShape(topEnd = 36.dp, bottomEnd = 36.dp)
+    ) {
         LazyColumn(
             modifier = Modifier.weight(1f),
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 16.dp),
@@ -26,10 +30,9 @@ internal fun FeedDrawer(
         ) {
             item {
                 Text("フィード", Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                    style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    style = MaterialTheme.typography.headlineLarge)
             }
             item { FeedDrawerItem("マイフィード", FiidoIcons.DynamicFeed, selectedFilter == "all") { onSelect("all") } }
-            item { FeedDrawerItem("すべて", FiidoIcons.Folder, selectedFilter == "overview") { onSelect("overview") } }
             item { FeedDrawerItem("未読", FiidoIcons.Inbox, selectedFilter == "unread") { onSelect("unread") } }
             item {
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -64,6 +67,13 @@ private fun FeedDrawerItem(
         selected = selected,
         onClick = onClick,
         icon = { Icon(icon, null) },
+        shape = if (selected) MaterialTheme.shapes.large else MaterialTheme.shapes.medium,
+        colors = NavigationDrawerItemDefaults.colors(
+            selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+            selectedIconColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            selectedTextColor = MaterialTheme.colorScheme.onPrimaryContainer,
+            selectedBadgeColor = MaterialTheme.colorScheme.onPrimaryContainer
+        ),
         badge = count?.let { { Text(it.toString()) } }
     )
 }

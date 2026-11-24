@@ -4,6 +4,7 @@ import android.content.ContextWrapper
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
@@ -72,8 +73,9 @@ class FolderNavigationTest {
             compose.onNode(hasText("マイフィード") and isNotSelected()).performClick()
             compose.onNodeWithText("News headline").assertIsDisplayed()
 
-            compose.onNodeWithContentDescription("サイドメニューを開く").performClick()
-            compose.onNode(hasText("すべて") and isNotSelected()).performClick()
+            val overviewTab = compose.onNode(hasText("すべて") and hasClickAction())
+            overviewTab.performClick()
+            overviewTab.assertIsSelected()
             compose.onNodeWithText("すべてのフィード").assertIsDisplayed()
             compose.onNodeWithText("デイリーアップデート").performClick()
             compose.onNodeWithText("Science headline").assertIsDisplayed()
