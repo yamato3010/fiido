@@ -3,11 +3,17 @@ package com.yamato3010.fiido
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
+import androidx.activity.BackEventCompat
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -32,10 +38,14 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yamato3010.fiido.ui.theme.FiidoTheme
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -74,6 +85,10 @@ private enum class Destination(val title: String, val icon: ImageVector) {
     Feed("フィード", FiidoIcons.DynamicFeed),
     Explore("見つける", FiidoIcons.Explore),
     Saved("保存済み", FiidoIcons.BookmarkBorder)
+}
+
+private data class HomeRoute(val tab: Destination, val filter: String) {
+    val stateKey: String get() = "${tab.name}:$filter"
 }
 
 @Composable
@@ -202,89 +217,102 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
 
     LaunchedEffect(Unit) { refresh() }
     val selected = library.stories.firstOrNull { it.id == selectedId }
-    if (selected != null) {
-        BackHandler { selectedId = null }
-        Reader(selected, sources[selected.source]?.title, { selectedId = null },
-            { updateStory(selected.id) { it.copy(saved = !it.saved) } }, share)
-        return
-    }
-
-    val showingOverview = tab == Destination.Feed && filter == "overview"
-    val bottomBar: @Composable () -> Unit = {
-        Box(
-            Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            ShortNavigationBar(
-                modifier = Modifier.widthIn(max = 656.dp)
-                    .shadow(6.dp, MaterialTheme.shapes.extraLarge)
-                    .clip(MaterialTheme.shapes.extraLarge),
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                windowInsets = WindowInsets(0, 0, 0, 0)
-            ) {
-                Destination.entries.forEach { destination ->
-                    ShortNavigationBarItem(
-                        selected = tab == destination && !showingOverview,
-                        onClick = {
-                            returnToOverview = false
-                            sourceParentFolder = null
-                            if (destination == Destination.Feed) filter = "all"
-                            tab = destination
-                        },
-                        icon = { Icon(destination.icon, contentDescription = null) },
-                        label = { Text(destination.title) }
-                    )
-                    if (destination == Destination.Feed) {
-                        ShortNavigationBarItem(
-                            selected = showingOverview,
-                            onClick = {
-                                returnToOverview = false
-                                sourceParentFolder = null
-                                filter = "overview"
-                                tab = Destination.Feed
-                            },
-                            icon = { Icon(FiidoIcons.Folder, contentDescription = null) },
-                            label = { Text("すべて") }
-                        )
-                    }
+    val currentRoute = HomeRoute(tab, if (tab == Destination.Feed) filter else "")
+    val hierarchyBack = sourceParentFolder?.let { HomeRoute(Destination.Feed, "folder:$it") }
+        ?: if (returnToOverview) HomeRoute(Destination.Feed, "overview") else null
+    val backProgress = remember { Animatable(0f) }
+    var swipeDirection by remember { mutableFloatStateOf(1f) }
+    var backAnimation by remember { mutableStateOf<Job?>(null) }
+    var finishingBack by remember { mutableStateOf(false) }
+    PredictiveBackHandler(
+        enabled = (selected != null || hierarchyBack != null) && drawerState.targetValue == DrawerValue.Closed
+    ) { events ->
+        if (finishingBack) {
+            events.collect {}
+            return@PredictiveBackHandler
+        }
+        backAnimation?.cancel()
+        var receivedProgress = false
+        try {
+            events.collect { event ->
+                receivedProgress = true
+                swipeDirection = if (event.swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
+                backProgress.snapTo(event.progress)
+            }
+        } catch (cancelled: CancellationException) {
+            backAnimation = scope.launch { backProgress.animateTo(0f, spring()) }
+            throw cancelled
+        }
+        finishingBack = true
+        // The gesture callback can be cancelled by a subsequent system back event.
+        backAnimation = scope.launch {
+            try {
+                if (receivedProgress && backProgress.value > 0f) {
+                    backProgress.animateTo(2f, tween(durationMillis = 240, easing = LinearOutSlowInEasing))
                 }
+                backProgress.snapTo(0f)
+                if (selected != null) {
+                    selectedId = null
+                } else if (hierarchyBack != null) {
+                    tab = hierarchyBack.tab
+                    filter = hierarchyBack.filter
+                    if (sourceParentFolder != null) sourceParentFolder = null else returnToOverview = false
+                }
+            } finally {
+                finishingBack = false
             }
         }
     }
 
-    val currentFolder = filter.removePrefix("folder:").takeIf { filter.startsWith("folder:") && it in library.folders }
-    val currentSource = filter.takeIf { it.startsWith("source:") }?.removePrefix("source:")?.let(sources::get)
-    BackHandler(enabled = (sourceParentFolder != null || returnToOverview) && drawerState.isClosed) {
-        val parent = sourceParentFolder
-        if (parent != null) {
-            filter = "folder:$parent"
-            sourceParentFolder = null
-        } else {
-            filter = "overview"
-            tab = Destination.Feed
-            returnToOverview = false
-        }
-    }
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        drawerContent = {
-            FeedDrawer(
-                drawerState = drawerState,
-                library = library,
-                selectedFilter = filter.takeIf { tab == Destination.Feed },
-                onSelect = {
-                    filter = it
-                    returnToOverview = false
-                    sourceParentFolder = null
-                    tab = Destination.Feed
-                    scope.launch { drawerState.close() }
+    val home: @Composable (HomeRoute, Boolean) -> Unit = { (screenTab, screenFilter), isPreview ->
+        val showingOverview = screenTab == Destination.Feed && screenFilter == "overview"
+        val bottomBar: @Composable () -> Unit = {
+            Box(
+                Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                ShortNavigationBar(
+                    modifier = Modifier.widthIn(max = 656.dp)
+                        .shadow(6.dp, MaterialTheme.shapes.extraLarge)
+                        .clip(MaterialTheme.shapes.extraLarge),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    windowInsets = WindowInsets(0, 0, 0, 0)
+                ) {
+                    Destination.entries.forEach { destination ->
+                        ShortNavigationBarItem(
+                            selected = screenTab == destination && !showingOverview,
+                            onClick = {
+                                returnToOverview = false
+                                sourceParentFolder = null
+                                if (destination == Destination.Feed) filter = "all"
+                                tab = destination
+                            },
+                            icon = { Icon(destination.icon, contentDescription = null) },
+                            label = { Text(destination.title) }
+                        )
+                        if (destination == Destination.Feed) {
+                            ShortNavigationBarItem(
+                                selected = showingOverview,
+                                onClick = {
+                                    returnToOverview = false
+                                    sourceParentFolder = null
+                                    filter = "overview"
+                                    tab = Destination.Feed
+                                },
+                                icon = { Icon(FiidoIcons.Folder, contentDescription = null) },
+                                label = { Text("すべて") }
+                            )
+                        }
+                    }
                 }
-            )
+            }
         }
-    ) {
+
+        val currentFolder = screenFilter.removePrefix("folder:").takeIf { screenFilter.startsWith("folder:") && it in library.folders }
+        val currentSource = screenFilter.takeIf { it.startsWith("source:") }?.removePrefix("source:")?.let(sources::get)
         Scaffold(
             containerColor = MaterialTheme.colorScheme.surface,
-            snackbarHost = { SnackbarHost(snackbar) },
+            snackbarHost = { if (!isPreview) SnackbarHost(snackbar) },
             bottomBar = bottomBar
         ) { insets ->
             val direction = LocalLayoutDirection.current
@@ -314,19 +342,19 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                         }
                         Text("fiido", Modifier.padding(start = 9.dp).weight(1f),
                             style = MaterialTheme.typography.headlineSmall, letterSpacing = (-1).sp)
-                        if (tab == Destination.Feed) {
+                        if (screenTab == Destination.Feed) {
                             FilledTonalIconButton(onClick = { showReminders = true }) {
                                 Icon(FiidoIcons.Reminder, "リマインダー")
                             }
                             Spacer(Modifier.width(6.dp))
                         }
                         when {
-                            tab == Destination.Feed && currentFolder != null -> {
+                            screenTab == Destination.Feed && currentFolder != null -> {
                                 FilledIconButton(onClick = { editingMembership = currentFolder }) {
                                     Icon(FiidoIcons.Settings, "フォルダ設定")
                                 }
                             }
-                            tab == Destination.Feed && currentSource != null -> {
+                            screenTab == Destination.Feed && currentSource != null -> {
                                 FilledIconButton(onClick = { unsubscribingSource = currentSource.url }) {
                                     Icon(FiidoIcons.Settings, "購読設定")
                                 }
@@ -340,171 +368,167 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                         LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 22.dp))
                     }
                     if (showingOverview) {
-                        homeState.SaveableStateProvider("overview") {
-                            FeedOverview(
-                                library,
-                                contentPadding = tabContentPadding,
-                                onCreateFolder = { editingFolder = null; showFolderEditor = true },
-                                onFeed = { filter = it; returnToOverview = true },
-                                onExplore = { tab = Destination.Explore; returnToOverview = true },
-                                onSaved = { tab = Destination.Saved; returnToOverview = true }
-                            )
-                        }
-                    } else homeState.SaveableStateProvider("home") {
-                        val sourceFilter = filter.takeIf { it.startsWith("source:") }?.removePrefix("source:")
-                        val folderFilter = filter.takeIf { it.startsWith("folder:") }?.removePrefix("folder:")
+                        FeedOverview(
+                            library,
+                            contentPadding = tabContentPadding,
+                            onCreateFolder = { editingFolder = null; showFolderEditor = true },
+                            onFeed = { filter = it; returnToOverview = true },
+                            onExplore = { tab = Destination.Explore; returnToOverview = true },
+                            onSaved = { tab = Destination.Saved; returnToOverview = true }
+                        )
+                    } else {
+                        val sourceFilter = screenFilter.takeIf { it.startsWith("source:") }?.removePrefix("source:")
+                        val folderFilter = screenFilter.takeIf { it.startsWith("folder:") }?.removePrefix("folder:")
                         val visibleSources = when {
-                            filter == "unfiled" -> library.sources.filter { it.folder == null }
+                            screenFilter == "unfiled" -> library.sources.filter { it.folder == null }
                             sourceFilter != null -> listOfNotNull(sources[sourceFilter])
                             folderFilter != null -> library.sources.filter { it.folder == folderFilter }
                             else -> library.sources
                         }.mapTo(HashSet()) { it.url }
-                        val today = if (filter == "daily") todayPublicationTimes() else null
+                        val today = if (screenFilter == "daily") todayPublicationTimes() else null
                         val filtered = library.stories.filter { story ->
                             story.source in visibleSources &&
-                                (filter != "unread" || !story.read) &&
+                                (screenFilter != "unread" || !story.read) &&
                                 (today == null || story.date in today)
                         }
                         val saved = library.stories.filter { it.saved }
-                        key(tab, filter.takeIf { tab == Destination.Feed }) {
-                            val pullState = rememberPullToRefreshState()
-                            val isFeedRefreshing = refreshing && tab == Destination.Feed
-                            PullToRefreshBox(
-                                isRefreshing = isFeedRefreshing,
-                                onRefresh = { refresh() },
-                                enabled = tab == Destination.Feed && library.sources.isNotEmpty(),
-                                modifier = Modifier.fillMaxSize(),
-                                state = pullState,
-                                indicator = {
-                                    PullToRefreshDefaults.LoadingIndicator(
-                                        state = pullState,
-                                        isRefreshing = isFeedRefreshing,
-                                        modifier = Modifier.align(Alignment.TopCenter)
+                        val pullState = rememberPullToRefreshState()
+                        val isFeedRefreshing = refreshing && screenTab == Destination.Feed
+                        PullToRefreshBox(
+                            isRefreshing = isFeedRefreshing,
+                            onRefresh = { refresh() },
+                            enabled = screenTab == Destination.Feed && library.sources.isNotEmpty(),
+                            modifier = Modifier.fillMaxSize(),
+                            state = pullState,
+                            indicator = {
+                                PullToRefreshDefaults.LoadingIndicator(
+                                    state = pullState,
+                                    isRefreshing = isFeedRefreshing,
+                                    modifier = Modifier.align(Alignment.TopCenter)
+                                )
+                            }
+                        ) {
+                            LazyColumn(
+                                Modifier.fillMaxSize(),
+                                contentPadding = tabContentPadding,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                item {
+                                    val heading = when (screenTab) {
+                                        Destination.Feed -> when (screenFilter) {
+                                            "daily" -> "デイリーアップデート"
+                                            "unread" -> "未読"
+                                            "unfiled" -> "未分類"
+                                            else -> sources[sourceFilter]?.title ?: folderFilter ?: "マイフィード"
+                                        }
+                                        Destination.Explore -> "見つける"
+                                        Destination.Saved -> "あとで読む"
+                                    }
+                                    val subtitle = when (screenTab) {
+                                        Destination.Feed -> "${visibleSources.size} 件の購読  ·  ${filtered.count { !it.read }} 件の未読"
+                                        Destination.Explore -> "興味のある配信元を見つけよう"
+                                        Destination.Saved -> "${saved.size} 件の記事"
+                                    }
+                                    val date = if (screenTab == Destination.Feed) {
+                                        DateFormat.getDateInstance(DateFormat.LONG, Locale.JAPAN).format(Date())
+                                    } else null
+                                    val headingIcon = when (screenTab) {
+                                        Destination.Feed -> when (screenFilter) {
+                                            "daily" -> FiidoIcons.Calendar
+                                            "unread" -> FiidoIcons.Inbox
+                                            else -> if (folderFilter != null || screenFilter == "unfiled") {
+                                                FiidoIcons.Folder
+                                            } else if (sourceFilter != null) {
+                                                FiidoIcons.Newspaper
+                                            } else {
+                                                screenTab.icon
+                                            }
+                                        }
+                                        else -> screenTab.icon
+                                    }
+                                    val palette = MaterialTheme.colorScheme
+                                    TabHeading(
+                                        heading, subtitle, headingIcon, date,
+                                        containerColor = when (screenTab) {
+                                            Destination.Feed -> palette.primaryContainer
+                                            Destination.Explore -> palette.tertiaryContainer
+                                            Destination.Saved -> palette.secondaryContainer
+                                        }
                                     )
                                 }
-                            ) {
-                                LazyColumn(
-                                    Modifier.fillMaxSize(),
-                                    contentPadding = tabContentPadding,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    item {
-                                        val heading = when (tab) {
-                                            Destination.Feed -> when (filter) {
-                                                "daily" -> "デイリーアップデート"
-                                                "unread" -> "未読"
-                                                "unfiled" -> "未分類"
-                                                else -> sources[sourceFilter]?.title ?: folderFilter ?: "マイフィード"
-                                            }
-                                            Destination.Explore -> "見つける"
-                                            Destination.Saved -> "あとで読む"
-                                        }
-                                        val subtitle = when (tab) {
-                                            Destination.Feed -> "${visibleSources.size} 件の購読  ·  ${filtered.count { !it.read }} 件の未読"
-                                            Destination.Explore -> "興味のある配信元を見つけよう"
-                                            Destination.Saved -> "${saved.size} 件の記事"
-                                        }
-                                        val date = if (tab == Destination.Feed) {
-                                            DateFormat.getDateInstance(DateFormat.LONG, Locale.JAPAN).format(Date())
-                                        } else null
-                                        val headingIcon = when (tab) {
-                                            Destination.Feed -> when (filter) {
-                                                "daily" -> FiidoIcons.Calendar
-                                                "unread" -> FiidoIcons.Inbox
-                                                else -> if (folderFilter != null || filter == "unfiled") {
-                                                    FiidoIcons.Folder
-                                                } else if (sourceFilter != null) {
-                                                    FiidoIcons.Newspaper
-                                                } else {
-                                                    tab.icon
-                                                }
-                                            }
-                                            else -> tab.icon
-                                        }
-                                        val palette = MaterialTheme.colorScheme
-                                        TabHeading(
-                                            heading, subtitle, headingIcon, date,
-                                            containerColor = when (tab) {
-                                                Destination.Feed -> palette.primaryContainer
-                                                Destination.Explore -> palette.tertiaryContainer
-                                                Destination.Saved -> palette.secondaryContainer
-                                            }
-                                        )
-                                    }
-                                    when (tab) {
-                                        Destination.Feed -> {
-                                            val folderSources = library.sources.filter { it.folder == currentFolder }
-                                            if (currentFolder != null && folderSources.isNotEmpty()) {
-                                                item {
-                                                    Row(Modifier.horizontalScroll(rememberScrollState()),
-                                                        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                                        folderSources.forEach { source ->
-                                                            AssistChip(
-                                                                onClick = {
-                                                                    sourceParentFolder = currentFolder
-                                                                    filter = "source:${source.url}"
-                                                                },
-                                                                label = {
-                                                                    Text(source.title, Modifier.widthIn(max = 220.dp),
-                                                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                                },
-                                                                leadingIcon = { Icon(FiidoIcons.Newspaper, null, Modifier.size(16.dp)) }
-                                                            )
-                                                        }
+                                when (screenTab) {
+                                    Destination.Feed -> {
+                                        val folderSources = library.sources.filter { it.folder == currentFolder }
+                                        if (currentFolder != null && folderSources.isNotEmpty()) {
+                                            item {
+                                                Row(Modifier.horizontalScroll(rememberScrollState()),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                    folderSources.forEach { source ->
+                                                        AssistChip(
+                                                            onClick = {
+                                                                sourceParentFolder = currentFolder
+                                                                filter = "source:${source.url}"
+                                                            },
+                                                            label = {
+                                                                Text(source.title, Modifier.widthIn(max = 220.dp),
+                                                                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                            },
+                                                            leadingIcon = { Icon(FiidoIcons.Newspaper, null, Modifier.size(16.dp)) }
+                                                        )
                                                     }
                                                 }
                                             }
-                                            if (filter == "all") {
-                                                items(dueReminders, key = { "reminder:${it.id}" }) { reminder ->
-                                                    ReminderCard(reminder) {
-                                                        commit(library.copy(reminders = library.reminders - reminder))
-                                                    }
-                                                }
-                                            }
-                                            if (library.sources.isEmpty() && filter == "all") {
-                                                item { Welcome { tab = Destination.Explore } }
-                                                item { RecommendationsHeading() }
-                                                items(recommendations.take(3), key = { it.url }) { source ->
-                                                    SourceCard(source, source.url in sources, adding) { subscribe(source.url, source.folder) }
-                                                }
-                                            } else {
-                                                if (filtered.isEmpty()) item {
-                                                    if (visibleSources.isEmpty() && folderFilter != null) {
-                                                        EmptyCard(FiidoIcons.Folder, "このフォルダに購読はありません",
-                                                            "右上のフォルダ設定から購読先を選べます。")
-                                                    } else if (filter == "daily") {
-                                                        EmptyCard(FiidoIcons.Calendar, "今日の記事はまだありません",
-                                                            "下に引いてフィードを更新できます。")
-                                                    } else {
-                                                        EmptyCard(FiidoIcons.Inbox, "表示できる記事がありません",
-                                                            "下に引いてフィードを更新できます。")
-                                                    }
-                                                }
-                                                items(filtered, key = { it.id }) { story ->
-                                                    StoryCard(story, sources[story.source]?.title,
-                                                        { open(story) }, { updateStory(story.id) { it.copy(saved = !it.saved) } })
+                                        }
+                                        if (screenFilter == "all") {
+                                            items(dueReminders, key = { "reminder:${it.id}" }) { reminder ->
+                                                ReminderCard(reminder) {
+                                                    commit(library.copy(reminders = library.reminders - reminder))
                                                 }
                                             }
                                         }
-                                        Destination.Explore -> {
-                                            item { Welcome("サイトを購読", "RSS・Atom、サイト、YouTubeチャンネルのURLを追加できます。", "URLを入力") {
-                                                addError = null
-                                                showAdd = true
-                                            } }
+                                        if (library.sources.isEmpty() && screenFilter == "all") {
+                                            item { Welcome { tab = Destination.Explore } }
                                             item { RecommendationsHeading() }
-                                            items(recommendations, key = { it.url }) { source ->
+                                            items(recommendations.take(3), key = { it.url }) { source ->
                                                 SourceCard(source, source.url in sources, adding) { subscribe(source.url, source.folder) }
                                             }
-                                        }
-                                        Destination.Saved -> {
-                                            if (saved.isEmpty()) item {
-                                                EmptyCard(FiidoIcons.BookmarkBorder, "保存した記事はありません",
-                                                    "記事のしおりを押すと、ここから読み返せます。")
+                                        } else {
+                                            if (filtered.isEmpty()) item {
+                                                if (visibleSources.isEmpty() && folderFilter != null) {
+                                                    EmptyCard(FiidoIcons.Folder, "このフォルダに購読はありません",
+                                                        "右上のフォルダ設定から購読先を選べます。")
+                                                } else if (screenFilter == "daily") {
+                                                    EmptyCard(FiidoIcons.Calendar, "今日の記事はまだありません",
+                                                        "下に引いてフィードを更新できます。")
+                                                } else {
+                                                    EmptyCard(FiidoIcons.Inbox, "表示できる記事がありません",
+                                                        "下に引いてフィードを更新できます。")
+                                                }
                                             }
-                                            items(saved, key = { it.id }) { story ->
+                                            items(filtered, key = { it.id }) { story ->
                                                 StoryCard(story, sources[story.source]?.title,
                                                     { open(story) }, { updateStory(story.id) { it.copy(saved = !it.saved) } })
                                             }
+                                        }
+                                    }
+                                    Destination.Explore -> {
+                                        item { Welcome("サイトを購読", "RSS・Atom、サイト、YouTubeチャンネルのURLを追加できます。", "URLを入力") {
+                                            addError = null
+                                            showAdd = true
+                                        } }
+                                        item { RecommendationsHeading() }
+                                        items(recommendations, key = { it.url }) { source ->
+                                            SourceCard(source, source.url in sources, adding) { subscribe(source.url, source.folder) }
+                                        }
+                                    }
+                                    Destination.Saved -> {
+                                        if (saved.isEmpty()) item {
+                                            EmptyCard(FiidoIcons.BookmarkBorder, "保存した記事はありません",
+                                                "記事のしおりを押すと、ここから読み返せます。")
+                                        }
+                                        items(saved, key = { it.id }) { story ->
+                                            StoryCard(story, sources[story.source]?.title,
+                                                { open(story) }, { updateStory(story.id) { it.copy(saved = !it.saved) } })
                                         }
                                     }
                                 }
@@ -515,6 +539,57 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
             }
         }
     }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = selected == null && backProgress.value == 0f,
+        drawerContent = {
+            FeedDrawer(
+                drawerState = drawerState,
+                library = library,
+                selectedFilter = filter.takeIf { tab == Destination.Feed },
+                onSelect = {
+                    filter = it
+                    returnToOverview = false
+                    sourceParentFolder = null
+                    tab = Destination.Feed
+                    scope.launch { drawerState.close() }
+                }
+            )
+        }
+    ) {
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
+            val previewing = backProgress.value > 0f
+            val previewRoute = if (previewing && selected == null) hierarchyBack else null
+            val homeRoutes = when {
+                selected != null && !previewing -> emptyList()
+                previewRoute != null && previewRoute != currentRoute -> listOf(previewRoute, currentRoute)
+                else -> listOf(currentRoute)
+            }
+            homeRoutes.forEach { route ->
+                key(route) {
+                    val isPreview = route != currentRoute || selected != null
+                    val modifier = when {
+                        isPreview -> Modifier.clearAndSetSemantics {}.blockPointerInput()
+                        previewing -> Modifier.predictiveBackLayer(backProgress.value, swipeDirection)
+                        else -> Modifier
+                    }
+                    Box(Modifier.fillMaxSize().then(modifier)) {
+                        homeState.SaveableStateProvider(route.stateKey) { home(route, isPreview) }
+                    }
+                }
+            }
+            if (selected != null) {
+                Box(Modifier.fillMaxSize().predictiveBackLayer(backProgress.value, swipeDirection)) {
+                    Reader(selected, sources[selected.source]?.title, { selectedId = null },
+                        { updateStory(selected.id) { it.copy(saved = !it.saved) } }, share)
+                }
+            }
+            if (finishingBack) Box(Modifier.matchParentSize().blockPointerInput())
+        }
+    }
+    if (selected != null) return
+
     if (showReminders) {
         RemindersDialog(
             reminders = library.reminders,
@@ -624,6 +699,26 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
             )
         }
     }
+}
+
+private fun Modifier.blockPointerInput(): Modifier = pointerInput(Unit) {
+    awaitPointerEventScope {
+        while (true) {
+            awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+        }
+    }
+}
+
+private fun Modifier.predictiveBackLayer(progress: Float, direction: Float): Modifier = graphicsLayer {
+    val gestureProgress = progress.coerceIn(0f, 1f)
+    val exitProgress = (progress - 1f).coerceIn(0f, 1f)
+    val scale = 1f - 0.12f * gestureProgress - 0.04f * exitProgress
+    scaleX = scale
+    scaleY = scale
+    translationX = direction * 56.dp.toPx() * progress
+    alpha = 1f - exitProgress
+    shape = RoundedCornerShape((28 * gestureProgress).dp)
+    clip = progress > 0f
 }
 
 private fun todayPublicationTimes(): LongRange {
@@ -890,6 +985,7 @@ private fun AddDialog(
 ) {
     var url by rememberSaveable { mutableStateOf("") }
     var folder by rememberSaveable { mutableStateOf<String?>(null) }
+    var folderMenuOpen by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = dismiss,
         title = { Text("フィードを追加") },
@@ -900,37 +996,53 @@ private fun AddDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
                     enabled = !adding, singleLine = true, isError = error != null,
                     supportingText = { Text(error ?: "YouTubeはチャンネルのURLを入力") })
-                FolderPicker(folders, folder, { folder = it }, enabled = !adding)
+                Text(
+                    "購読先：${folder ?: "未分類"}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 if (adding) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
             }
         },
         confirmButton = {
-            Button(onClick = { add(url, folder) }, enabled = !adding && url.isNotBlank()) {
-                Text("購読する")
-            }
+            SplitButtonLayout(
+                leadingButton = {
+                    SplitButtonDefaults.LeadingButton(
+                        onClick = { add(url, folder) },
+                        enabled = !adding && url.isNotBlank()
+                    ) {
+                        Text("購読する")
+                    }
+                },
+                trailingButton = {
+                    Box {
+                        SplitButtonDefaults.TrailingButton(
+                            checked = folderMenuOpen,
+                            onCheckedChange = { folderMenuOpen = it },
+                            enabled = !adding
+                        ) {
+                            Icon(
+                                FiidoIcons.Folder,
+                                contentDescription = "購読先のフォルダを選択",
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        DropdownMenu(folderMenuOpen, onDismissRequest = { folderMenuOpen = false }) {
+                            (listOf<String?>(null) + folders).forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(option ?: "未分類") },
+                                    onClick = {
+                                        folder = option
+                                        folderMenuOpen = false
+                                    },
+                                    trailingIcon = if (folder == option) { { Icon(FiidoIcons.Check, "選択中") } } else null
+                                )
+                            }
+                        }
+                    }
+                }
+            )
         },
         dismissButton = { TextButton(onClick = dismiss, enabled = !adding) { Text("キャンセル") } }
     )
-}
-
-
-@Composable
-private fun FolderPicker(folders: List<String>, selected: String?, select: (String?) -> Unit, enabled: Boolean = true) {
-    var expanded by remember { mutableStateOf(false) }
-    Box {
-        FilledTonalButton(onClick = { expanded = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
-            Icon(FiidoIcons.Folder, null, Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("フォルダ：${selected ?: "未分類"}", Modifier.weight(1f))
-        }
-        DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-            (listOf<String?>(null) + folders).forEach { folder ->
-                DropdownMenuItem(
-                    text = { Text(folder ?: "未分類") },
-                    onClick = { select(folder); expanded = false },
-                    trailingIcon = if (selected == folder) { { Icon(FiidoIcons.Check, "選択中") } } else null
-                )
-            }
-        }
-    }
 }

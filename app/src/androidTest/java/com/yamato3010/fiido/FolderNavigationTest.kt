@@ -1,9 +1,11 @@
 package com.yamato3010.fiido
 
 import android.content.ContextWrapper
+import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
@@ -12,6 +14,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isNotSelected
 import androidx.compose.ui.test.isOff
 import androidx.compose.ui.test.isOn
+import androidx.compose.ui.test.isPopup
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -58,6 +61,34 @@ class FolderNavigationTest {
             compose.setContent { FiidoTheme { Fiido(storage) {} } }
             compose.onNodeWithText("News headline").assertIsDisplayed()
 
+            compose.onNodeWithContentDescription("フィードを追加").performClick()
+            compose.onNodeWithText("購読する").assertIsNotEnabled()
+            compose.onNodeWithContentDescription("購読先のフォルダを選択").performClick()
+            compose.onNode(hasText("科学") and hasAnyAncestor(isPopup())).performClick()
+            compose.onNodeWithText("購読先：科学").assertIsDisplayed()
+            compose.onNodeWithContentDescription("購読先のフォルダを選択").performClick()
+            compose.onNode(hasText("未分類") and hasAnyAncestor(isPopup())).performClick()
+            compose.onNodeWithText("購読先：未分類").assertIsDisplayed()
+            compose.onNodeWithText("キャンセル").performClick()
+
+            compose.onNodeWithText("News headline").performClick()
+            compose.onNodeWithText("リーダー").assertIsDisplayed()
+            startBackGesture(BackEventCompat.EDGE_LEFT)
+            compose.onNodeWithText("リーダー").assertIsDisplayed()
+            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.dispatchOnBackCancelled() }
+            compose.onNodeWithText("リーダー").assertIsDisplayed()
+            startBackGesture(BackEventCompat.EDGE_RIGHT)
+            compose.mainClock.autoAdvance = false
+            try {
+                compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                compose.mainClock.advanceTimeBy(80)
+                compose.onNodeWithText("リーダー").assertIsDisplayed()
+            } finally {
+                compose.mainClock.autoAdvance = true
+            }
+            compose.onNodeWithText("リーダー").assertDoesNotExist()
+            compose.onNodeWithText("News headline").assertIsDisplayed()
+
             compose.onNodeWithContentDescription("サイドメニューを開く").performClick()
             compose.onNodeWithText("科学").performClick()
             compose.onNodeWithText("Science headline").assertIsDisplayed()
@@ -81,6 +112,7 @@ class FolderNavigationTest {
             compose.onNodeWithText("Science headline").assertIsDisplayed()
             compose.onNodeWithText("News headline").assertDoesNotExist()
 
+            startBackGesture(BackEventCompat.EDGE_LEFT)
             compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             compose.onNodeWithText("すべてのフィード").performClick()
             compose.onNodeWithText("News headline").assertIsDisplayed()
@@ -117,5 +149,13 @@ class FolderNavigationTest {
         } finally {
             directory.deleteRecursively()
         }
+    }
+
+    private fun startBackGesture(edge: Int) {
+        compose.activityRule.scenario.onActivity {
+            it.onBackPressedDispatcher.dispatchOnBackStarted(BackEventCompat(0f, 300f, 0f, edge))
+            it.onBackPressedDispatcher.dispatchOnBackProgressed(BackEventCompat(120f, 300f, 0.65f, edge))
+        }
+        compose.waitForIdle()
     }
 }
