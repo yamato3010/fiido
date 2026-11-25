@@ -19,7 +19,8 @@ import java.util.TimeZone
 internal data class Source(val title: String, val url: String, val folder: String? = null)
 internal data class Story(
     val id: String, val source: String, val title: String, val link: String,
-    val body: String, val date: Long, val read: Boolean = false, val saved: Boolean = false
+    val body: String, val date: Long, val read: Boolean = false, val saved: Boolean = false,
+    val images: List<String> = emptyList()
 )
 internal data class FeedReminder(val id: String, val title: String, val dueAt: Long)
 
@@ -78,8 +79,10 @@ internal class FeedStorage(context: Context) {
             subscriptions,
             List(stories.length()) { i ->
                 val row = stories.getJSONArray(i)
+                val images = row.optJSONArray(8)
                 Story(row.getString(0), row.getString(1), row.getString(2), row.getString(3),
-                    row.getString(4), row.getLong(5), row.getBoolean(6), row.getBoolean(7))
+                    row.getString(4), row.getLong(5), row.getBoolean(6), row.getBoolean(7),
+                    images?.let { urls -> List(urls.length()) { urls.getString(it) } }.orEmpty())
             },
             (folderNames + subscriptions.mapNotNull { it.folder }).distinct(),
             reminders
@@ -92,7 +95,8 @@ internal class FeedStorage(context: Context) {
             .put("reminders", JSONArray(library.reminders.map { JSONArray(listOf(it.id, it.title, it.dueAt)) }))
             .put("sources", JSONArray(library.sources.map { JSONArray(listOf(it.title, it.url, it.folder)) }))
             .put("stories", JSONArray(library.stories.map {
-                JSONArray(listOf(it.id, it.source, it.title, it.link, it.body, it.date, it.read, it.saved))
+                JSONArray(listOf(it.id, it.source, it.title, it.link, it.body, it.date, it.read, it.saved,
+                    JSONArray(it.images)))
             }))
         val stream = file.startWrite()
         try {
@@ -118,6 +122,9 @@ internal fun youtubeChannelFeed(url: URL): URL? {
 }
 
 internal object FeedClient {
+    private const val MEDIA_NAMESPACE = "http://search.yahoo.com/mrss/"
+    private val bodyFields = listOf("encoded", "content", "description", "summary")
+
     suspend fun fetch(input: String, folder: String? = null): Pair<Source, List<Story>> = withContext(Dispatchers.IO) {
         val address = input.trim().let { if ("://" in it) it else "https://$it" }
         val page = URL(address)
@@ -185,6 +192,7 @@ internal object FeedClient {
 
     internal fun parse(url: URL, xml: String, folder: String?): Pair<Source, List<Story>> {
         val parser = Xml.newPullParser()
+        parser.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
         parser.setInput(xml.reader())
         val youtubeFeed = url.host == "www.youtube.com" && url.path == "/feeds/videos.xml"
         val blueskyFeed = url.host.equals("bsky.app", ignoreCase = true) &&
@@ -195,6 +203,12 @@ internal object FeedClient {
         var field = ""
         val value = StringBuilder()
         val values = mutableMapOf<String, String>()
+        val mediaImages = linkedSetOf<String>()
+        val inlineImages = linkedSetOf<String>()
+        val collectImage = Html.ImageGetter { src ->
+            src?.let(inlineImages::add)
+            null
+        }
         val stories = mutableListOf<Story>()
         val sourceUrl = url.toString()
         var event = parser.next()
@@ -209,7 +223,30 @@ internal object FeedClient {
                     if (entryDepth == 0 && name in setOf("item", "entry")) {
                         entryDepth = parser.depth
                         values.clear()
-                    } else if (fieldDepth == 0 && (entryDepth > 0 && (
+                        mediaImages.clear()
+                        inlineImages.clear()
+                    }
+                    if (entryDepth > 0 && parser.depth > entryDepth) {
+                        val type = parser.getAttributeValue(null, "type")
+                        val isImage = type?.startsWith("image/", ignoreCase = true) == true
+                        val image = when {
+                            parser.namespace == MEDIA_NAMESPACE -> when {
+                                name == "thumbnail" || name == "content" &&
+                                    (isImage || parser.getAttributeValue(null, "medium") == "image") ->
+                                    parser.getAttributeValue(null, "url")
+                                else -> null
+                            }
+                            name == "enclosure" && isImage -> parser.getAttributeValue(null, "url")
+                            name == "link" && isImage && parser.getAttributeValue(null, "rel") == "enclosure" ->
+                                parser.getAttributeValue(null, "href")
+                            else -> null
+                        }
+                        imageUrl(url, image)?.let(mediaImages::add)
+                        if (name == "img" && fieldDepth > 0 && field in bodyFields) {
+                            parser.getAttributeValue(null, "src")?.let(inlineImages::add)
+                        }
+                    }
+                    if (fieldDepth == 0 && (entryDepth > 0 && (
                             parser.depth == entryDepth + 1 && !(youtubeFeed && name == "group") ||
                                 youtubeFeed && parser.depth == entryDepth + 2 && name == "description"
                             ) ||
@@ -239,20 +276,36 @@ internal object FeedClient {
                         val link = values["link"]?.let { runCatching { URL(url, it) }.getOrNull() }
                             ?.takeIf { it.protocol in setOf("http", "https") }?.toString().orEmpty()
                         val date = values["published"] ?: values["pubDate"] ?: values["updated"] ?: values["date"]
-                        val content = values["encoded"] ?: values["content"] ?: values["description"] ?: values["summary"]
-                        val body = if (blueskyFeed) content.orEmpty() else plain(content.orEmpty())
+                        val articleUrl = link.takeIf { it.isNotEmpty() }?.let(::URL) ?: url
+                        val content = bodyFields.firstNotNullOfOrNull(values::get).orEmpty()
+                        val body = if (blueskyFeed) content else plain(content, collectImage)
+                        for (html in bodyFields.mapNotNull(values::get).distinct()) {
+                            if ('<' in html && (blueskyFeed || html != content)) {
+                                plain(html, collectImage)
+                            }
+                        }
+                        val images = (inlineImages.mapNotNull { imageUrl(articleUrl, it) } + mediaImages).distinct()
                         val entryTitle = plain(values["title"].orEmpty())
                         val headline = entryTitle.ifBlank {
                             val firstLine = body.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
                             if (firstLine.codePointCount(0, firstLine.length) > 80) {
                                 firstLine.substring(0, firstLine.offsetByCodePoints(0, 80)) + "…"
                             } else {
-                                firstLine.ifBlank { if (blueskyFeed && link.isNotBlank()) "Bluesky の投稿" else "" }
+                                firstLine.ifBlank {
+                                    when {
+                                        blueskyFeed && link.isNotBlank() -> "Bluesky の投稿"
+                                        images.isNotEmpty() -> "画像付きの投稿"
+                                        else -> ""
+                                    }
+                                }
                             }
                         }
-                        val id = values["guid"] ?: values["id"] ?: link.ifBlank { "${entryTitle.ifBlank { body }}/$date" }
+                        val id = values["guid"] ?: values["id"] ?: link.ifBlank {
+                            "${entryTitle.ifBlank { body.ifBlank { images.firstOrNull().orEmpty() } }}/$date"
+                        }
                         if (headline.isNotBlank()) {
-                            stories += Story("$sourceUrl#$id", sourceUrl, headline, link, body.take(40_000), parseDate(date))
+                            stories += Story("$sourceUrl#$id", sourceUrl, headline, link, body.take(40_000),
+                                parseDate(date), images = images)
                         }
                         entryDepth = 0
                     }
@@ -263,8 +316,15 @@ internal object FeedClient {
         return Source(title, sourceUrl, folder) to stories.distinctBy { it.id }.take(100)
     }
 
-    private fun plain(value: String): String =
-        Html.fromHtml(value, Html.FROM_HTML_MODE_COMPACT).toString()
+    private fun imageUrl(base: URL, value: String?): String? =
+        value?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            runCatching { URL(base, it) }.getOrNull()
+                ?.takeIf { candidate -> candidate.protocol in setOf("http", "https") && candidate.host.isNotBlank() }
+                ?.toString()
+        }
+
+    private fun plain(value: String, imageGetter: Html.ImageGetter? = null): String =
+        Html.fromHtml(value, Html.FROM_HTML_MODE_COMPACT, imageGetter, null).toString()
             .replace("\uFFFC", "").replace(Regex("\n{3,}"), "\n\n").trim()
 
     private fun parseDate(value: String?): Long {

@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalUriHandler
@@ -53,6 +54,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.yamato3010.fiido.ui.theme.FiidoTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -452,6 +454,11 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                                 (today == null || story.date in today)
                         }
                         val saved = library.stories.filter { it.saved }
+                        val useFeedCards = screenTab == Destination.Feed &&
+                            (screenFilter == "all" || screenFilter == "unfiled" || folderFilter != null)
+                        val feedCards = remember(filtered, useFeedCards) {
+                            if (useFeedCards) groupFeedStories(filtered) else emptyList()
+                        }
                         val pullState = rememberPullToRefreshState()
                         val isFeedRefreshing = refreshing && screenTab == Destination.Feed
                         PullToRefreshBox(
@@ -565,9 +572,17 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                                                         "下に引いてフィードを更新できます。")
                                                 }
                                             }
-                                            items(filtered, key = { it.id }) { story ->
-                                                StoryCard(story, sources[story.source]?.title,
-                                                    { open(story) }, { updateStory(story.id) { it.copy(saved = !it.saved) } })
+                                            if (useFeedCards) {
+                                                items(feedCards, key = { it.first().id }) { stories ->
+                                                    FeedStoryCard(stories, sources[stories.first().source]?.title, ::open) { story ->
+                                                        updateStory(story.id) { it.copy(saved = !it.saved) }
+                                                    }
+                                                }
+                                            } else {
+                                                items(filtered, key = { it.id }) { story ->
+                                                    StoryCard(story, sources[story.source]?.title,
+                                                        { open(story) }, { updateStory(story.id) { it.copy(saved = !it.saved) } })
+                                                }
                                             }
                                         }
                                     }
@@ -958,6 +973,15 @@ private fun StoryCard(story: Story, title: String?, open: () -> Unit, toggleSave
                     fontWeight = if (story.read) FontWeight.Medium else FontWeight.Bold,
                     maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
+            story.images.firstOrNull()?.let { image ->
+                AsyncImage(
+                    model = image,
+                    contentDescription = null,
+                    modifier = Modifier.padding(horizontal = 8.dp).size(64.dp)
+                        .clip(MaterialTheme.shapes.small),
+                    contentScale = ContentScale.Crop
+                )
+            }
             BookmarkButton(story.saved, toggleSaved)
         }
     }
@@ -965,7 +989,7 @@ private fun StoryCard(story: Story, title: String?, open: () -> Unit, toggleSave
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
-private fun BookmarkButton(saved: Boolean, onClick: () -> Unit) {
+internal fun BookmarkButton(saved: Boolean, onClick: () -> Unit) {
     FilledTonalIconToggleButton(
         checked = saved,
         onCheckedChange = { onClick() },
@@ -1037,8 +1061,18 @@ private fun Reader(story: Story, source: String?, back: () -> Unit, save: () -> 
                     }
                 }
                 Spacer(Modifier.height(24.dp))
-                Text(story.body.ifBlank { "このフィードには記事本文が含まれていません。" },
-                    fontSize = fontSize.sp, lineHeight = (fontSize * 1.65f).sp)
+                if (story.body.isNotBlank() || story.images.isEmpty()) {
+                    Text(story.body.ifBlank { "このフィードには記事本文が含まれていません。" },
+                        fontSize = fontSize.sp, lineHeight = (fontSize * 1.65f).sp)
+                }
+                story.images.forEachIndexed { index, image ->
+                    AsyncImage(
+                        model = image,
+                        contentDescription = "記事の画像 ${index + 1}",
+                        modifier = Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(max = 480.dp),
+                        contentScale = ContentScale.Fit
+                    )
+                }
                 if (story.link.isNotBlank()) {
                     FilledTonalButton(onClick = {
                         try {

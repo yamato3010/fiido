@@ -79,6 +79,79 @@ class FeedExtrasTest {
     }
 
     @Test
+    fun rssImagesAreResolvedDeduplicatedAndSavedWithTheStory() {
+        val (_, stories) = FeedClient.parse(
+            URL("https://example.com/rss/feed.xml"),
+            """
+            <rss xmlns:m="http://search.yahoo.com/mrss/"><channel>
+                <item>
+                    <title>Article</title>
+                    <link>https://example.com/posts/article</link>
+                    <description><![CDATA[Article body <img src="photo.jpg?x=1&amp;y=2"><img src="file:///tmp/image">]]></description>
+                    <enclosure type="image/jpeg" url="https://example.com/posts/photo.jpg?x=1&amp;y=2"/>
+                    <enclosure type="audio/mpeg" url="audio.mp3"/>
+                    <m:group>
+                        <m:thumbnail url="thumb.jpg"/>
+                        <m:content medium="image" url="//cdn.example.com/another.png"/>
+                    </m:group>
+                </item>
+                <item><title>Next article</title></item>
+            </channel></rss>
+            """.trimIndent(),
+            null
+        )
+        val story = stories.first()
+        assertEquals("Article body", story.body)
+        assertEquals(
+            listOf("https://example.com/posts/photo.jpg?x=1&y=2",
+                "https://example.com/rss/thumb.jpg", "https://cdn.example.com/another.png"),
+            story.images
+        )
+        assertEquals(emptyList<String>(), stories.last().images)
+
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val directory = File(context.cacheDir, "fiido-images-${UUID.randomUUID()}")
+        check(directory.mkdir())
+        try {
+            val storage = FeedStorage(object : ContextWrapper(context) {
+                override fun getFilesDir(): File = directory
+            })
+            File(directory, "feeds.json").writeText(
+                """{"sources":[],"stories":[["old","source","Title","","Body",0,true,true]]}"""
+            )
+            val legacy = storage.load().stories.single()
+            assertEquals(Story("old", "source", "Title", "", "Body", 0, read = true, saved = true), legacy)
+            val library = Library(stories = listOf(story, legacy))
+            storage.save(library)
+            assertEquals(library, storage.load())
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun atomKeepsImageOnlyEntriesWithXhtmlAndEnclosures() {
+        val (_, stories) = FeedClient.parse(
+            URL("https://example.com/feed.xml"),
+            """
+            <feed xmlns="http://www.w3.org/2005/Atom"><entry>
+                <id>image-only</id>
+                <link rel="enclosure" type="image/png" href="/attachment.png"/>
+                <link rel="alternate" href="https://example.com/posts/123"/>
+                <content type="xhtml">
+                    <div xmlns="http://www.w3.org/1999/xhtml"><img src="photo.png"/></div>
+                </content>
+            </entry></feed>
+            """.trimIndent(),
+            null
+        )
+        val story = stories.single()
+        assertEquals("", story.body)
+        assertEquals("https://example.com/posts/123", story.link)
+        assertEquals(listOf("https://example.com/posts/photo.png", "https://example.com/attachment.png"), story.images)
+    }
+
+    @Test
     fun reminderAppearsInFeedAndCompletionPersists() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val directory = File(context.cacheDir, "fiido-reminders-${UUID.randomUUID()}")
