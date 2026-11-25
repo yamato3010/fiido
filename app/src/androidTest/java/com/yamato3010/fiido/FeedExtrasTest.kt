@@ -52,6 +52,33 @@ class FeedExtrasTest {
     }
 
     @Test
+    fun blueskyPostsWithoutTitlesUseTheFirstLineAndKeepThePostText() {
+        val feed = URL("https://bsky.app/profile/did:plc:example/rss")
+        val (source, stories) = FeedClient.parse(
+            feed,
+            """
+            <rss version="2.0"><channel>
+                <title>@example.com</title>
+                <item>
+                    <link>https://bsky.app/profile/example.com/post/example</link>
+                    <description>投稿の本文 &lt;3&#xA;https://example.com/</description>
+                    <pubDate>25 Nov 2026 13:00 +0000</pubDate>
+                    <guid isPermaLink="false">at://did:plc:example/app.bsky.feed.post/example</guid>
+                </item>
+            </channel></rss>
+            """.trimIndent(),
+            null
+        )
+        val story = stories.single()
+        assertEquals("@example.com", source.title)
+        assertEquals("投稿の本文 <3", story.title)
+        assertEquals("投稿の本文 <3\nhttps://example.com/", story.body)
+        assertEquals("https://bsky.app/profile/example.com/post/example", story.link)
+        assertEquals("$feed#at://did:plc:example/app.bsky.feed.post/example", story.id)
+        assertEquals(1795611600000L, story.date)
+    }
+
+    @Test
     fun reminderAppearsInFeedAndCompletionPersists() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val directory = File(context.cacheDir, "fiido-reminders-${UUID.randomUUID()}")

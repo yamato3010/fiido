@@ -10,6 +10,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import java.io.File
+import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -138,38 +139,56 @@ internal object FeedClient {
     }
 
     private fun download(url: URL): Pair<URL, String> {
-        val connection = url.openConnection() as? java.net.HttpURLConnection
-            ?: error("HTTPまたはHTTPSのURLを入力してください")
-        connection.connectTimeout = 8_000
-        connection.readTimeout = 10_000
-        connection.setRequestProperty("User-Agent", "Fiido/1.0 (Android RSS reader)")
-        try {
-            check(connection.responseCode in 200..299) { "HTTP ${connection.responseCode}" }
-            val bytes = connection.inputStream.use { input ->
-                val output = java.io.ByteArrayOutputStream()
-                val buffer = ByteArray(8192)
-                var size = input.read(buffer)
-                while (size > 0) {
-                    check(output.size() + size <= 8_000_000) { "フィードのサイズが大きすぎます" }
-                    output.write(buffer, 0, size)
-                    size = input.read(buffer)
+        var current = url
+        repeat(6) {
+            require(current.protocol in setOf("http", "https")) { "HTTPまたはHTTPSのURLを入力してください" }
+            val connection = current.openConnection() as HttpURLConnection
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 8_000
+            connection.readTimeout = 10_000
+            connection.setRequestProperty("User-Agent", "Fiido/1.0 (Android RSS reader)")
+            try {
+                val status = connection.responseCode
+                if (status in setOf(300, 301, 302, 303, 307, 308)) {
+                    val location = connection.getHeaderField("Location")?.takeIf { it.isNotBlank() }
+                        ?: error("リダイレクト先が見つかりません (HTTP $status)")
+                    val next = URL(current, location)
+                    check(current.protocol != "https" || next.protocol != "http") {
+                        "HTTPSからHTTPへのリダイレクトは読み込めません"
+                    }
+                    current = next
+                    return@repeat
                 }
-                output.toByteArray()
+                check(status in 200..299) { "HTTP $status" }
+                val bytes = connection.inputStream.use { input ->
+                    val output = java.io.ByteArrayOutputStream()
+                    val buffer = ByteArray(8192)
+                    var size = input.read(buffer)
+                    while (size > 0) {
+                        check(output.size() + size <= 8_000_000) { "フィードのサイズが大きすぎます" }
+                        output.write(buffer, 0, size)
+                        size = input.read(buffer)
+                    }
+                    output.toByteArray()
+                }
+                val declared = Regex("charset=([A-Za-z0-9_-]+)", RegexOption.IGNORE_CASE)
+                    .find(connection.contentType.orEmpty())?.groupValues?.get(1)
+                    ?: Regex("""<\?xml[^>]*encoding=["']([^"']+)""")
+                        .find(String(bytes, 0, minOf(bytes.size, 180), Charsets.US_ASCII))?.groupValues?.get(1)
+                return connection.url to bytes.toString(declared?.let { charset(it) } ?: Charsets.UTF_8)
+            } finally {
+                connection.disconnect()
             }
-            val declared = Regex("charset=([A-Za-z0-9_-]+)", RegexOption.IGNORE_CASE)
-                .find(connection.contentType.orEmpty())?.groupValues?.get(1)
-                ?: Regex("""<\?xml[^>]*encoding=["']([^"']+)""")
-                    .find(String(bytes, 0, minOf(bytes.size, 180), Charsets.US_ASCII))?.groupValues?.get(1)
-            return connection.url to bytes.toString(declared?.let { charset(it) } ?: Charsets.UTF_8)
-        } finally {
-            connection.disconnect()
         }
+        error("リダイレクトの回数が多すぎます")
     }
 
     internal fun parse(url: URL, xml: String, folder: String?): Pair<Source, List<Story>> {
         val parser = Xml.newPullParser()
         parser.setInput(xml.reader())
         val youtubeFeed = url.host == "www.youtube.com" && url.path == "/feeds/videos.xml"
+        val blueskyFeed = url.host.equals("bsky.app", ignoreCase = true) &&
+            url.path.startsWith("/profile/") && url.path.endsWith("/rss")
         var title = url.host
         var entryDepth = 0
         var fieldDepth = 0
@@ -217,14 +236,23 @@ internal object FeedClient {
                         fieldDepth = 0
                     }
                     if (entryDepth == parser.depth) {
-                        val headline = plain(values["title"].orEmpty())
                         val link = values["link"]?.let { runCatching { URL(url, it) }.getOrNull() }
                             ?.takeIf { it.protocol in setOf("http", "https") }?.toString().orEmpty()
                         val date = values["published"] ?: values["pubDate"] ?: values["updated"] ?: values["date"]
-                        val id = values["guid"] ?: values["id"] ?: link.ifBlank { "$headline/$date" }
-                        val body = values["encoded"] ?: values["content"] ?: values["description"] ?: values["summary"]
+                        val content = values["encoded"] ?: values["content"] ?: values["description"] ?: values["summary"]
+                        val body = if (blueskyFeed) content.orEmpty() else plain(content.orEmpty())
+                        val entryTitle = plain(values["title"].orEmpty())
+                        val headline = entryTitle.ifBlank {
+                            val firstLine = body.lineSequence().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+                            if (firstLine.codePointCount(0, firstLine.length) > 80) {
+                                firstLine.substring(0, firstLine.offsetByCodePoints(0, 80)) + "…"
+                            } else {
+                                firstLine.ifBlank { if (blueskyFeed && link.isNotBlank()) "Bluesky の投稿" else "" }
+                            }
+                        }
+                        val id = values["guid"] ?: values["id"] ?: link.ifBlank { "${entryTitle.ifBlank { body }}/$date" }
                         if (headline.isNotBlank()) {
-                            stories += Story("$sourceUrl#$id", sourceUrl, headline, link, plain(body.orEmpty()).take(40_000), parseDate(date))
+                            stories += Story("$sourceUrl#$id", sourceUrl, headline, link, body.take(40_000), parseDate(date))
                         }
                         entryDepth = 0
                     }
@@ -244,6 +272,7 @@ internal object FeedClient {
         val normalized = value.trim().replace(Regex("([+-]\\d{2}):(\\d{2})$"), "$1$2")
             .replace(Regex("Z$"), "+0000")
         val formats = listOf("EEE, dd MMM yyyy HH:mm:ss Z", "dd MMM yyyy HH:mm:ss Z",
+            "EEE, dd MMM yyyy HH:mm Z", "dd MMM yyyy HH:mm Z",
             "yyyy-MM-dd'T'HH:mm:ss.SSSZ", "yyyy-MM-dd'T'HH:mm:ssZ", "yyyy-MM-dd")
         return formats.firstNotNullOfOrNull { pattern ->
             runCatching {
