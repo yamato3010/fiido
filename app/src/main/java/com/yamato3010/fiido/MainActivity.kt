@@ -2,6 +2,8 @@ package com.yamato3010.fiido
 
 import android.content.Intent
 import android.os.Bundle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.ComponentActivity
 import androidx.activity.BackEventCompat
 import androidx.activity.compose.PredictiveBackHandler
@@ -53,11 +55,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yamato3010.fiido.ui.theme.FiidoTheme
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
@@ -101,15 +105,19 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
     var returnToOverview by rememberSaveable { mutableStateOf(false) }
     var showReminders by rememberSaveable { mutableStateOf(false) }
     var showAdd by rememberSaveable { mutableStateOf(false) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
     var sourceParentFolder by rememberSaveable { mutableStateOf<String?>(null) }
     var editingMembership by rememberSaveable { mutableStateOf<String?>(null) }
     var unsubscribingSource by rememberSaveable { mutableStateOf<String?>(null) }
     var showFolderEditor by rememberSaveable { mutableStateOf(false) }
     var editingFolder by rememberSaveable { mutableStateOf<String?>(null) }
     var deletingFolder by rememberSaveable { mutableStateOf<String?>(null) }
-    var refreshing by remember { mutableStateOf(false) }
+    var refreshJob by remember { mutableStateOf<Job?>(null) }
+    val refreshing = refreshJob != null
     var adding by remember { mutableStateOf(false) }
     var addError by remember { mutableStateOf<String?>(null) }
+    var importing by remember { mutableStateOf(false) }
+    var importError by rememberSaveable { mutableStateOf<String?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
@@ -179,12 +187,14 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
         }
     }
 
-    fun refresh() {
-        if (refreshing || library.sources.isEmpty()) return
-        val snapshot = library.sources
-        refreshing = true
-        scope.launch {
+    fun refresh(imported: List<Source>? = null) {
+        val previous = refreshJob
+        if (imported == null && previous != null) return
+        val snapshot = imported ?: library.sources
+        if (snapshot.isEmpty()) return
+        refreshJob = scope.launch {
             try {
+                previous?.join()
                 val results = coroutineScope {
                     snapshot.chunked(4).flatMap { group ->
                         group.map { source ->
@@ -210,12 +220,59 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                 val failures = active.count { it.second == null }
                 if (failures > 0) launch { snackbar.showSnackbar("${failures}件のフィードを更新できませんでした") }
             } finally {
-                refreshing = false
+                if (refreshJob == coroutineContext[Job]) refreshJob = null
+            }
+        }
+    }
+
+    val opmlPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null && !importing) {
+            importing = true
+            importError = null
+            scope.launch {
+                try {
+                    val import = withContext(Dispatchers.IO) {
+                        checkNotNull(context.contentResolver.openInputStream(uri)).use(::readOpml)
+                    }
+                    val known = library.sources.mapTo(HashSet()) { it.url }
+                    val newSources = import.sources.filter { known.add(it.url) }
+                    val duplicates = import.sources.size - newSources.size
+                    if (import.sources.isEmpty()) {
+                        importError = "OPMLに有効な購読先がありません"
+                    } else {
+                        val next = library.copy(
+                            sources = library.sources + newSources,
+                            folders = (library.folders + newSources.mapNotNull { it.folder }).distinct()
+                        )
+                        if (newSources.isEmpty() || commit(next)) {
+                            val message = buildString {
+                                append("${newSources.size}件のフィードをインポートしました")
+                                if (duplicates > 0) append("（重複${duplicates}件をスキップ）")
+                                if (import.invalid > 0) append("（無効なURL ${import.invalid}件をスキップ）")
+                            }
+                            launch { snackbar.showSnackbar(message) }
+                            refresh(newSources)
+                        } else {
+                            importError = "インポートした購読を保存できませんでした"
+                        }
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    importError = "OPMLファイルを読み込めませんでした"
+                } finally {
+                    importing = false
+                }
             }
         }
     }
 
     LaunchedEffect(Unit) { refresh() }
+    fun closeSettings() {
+        showSettings = false
+        importError = null
+    }
+
     val selected = library.stories.firstOrNull { it.id == selectedId }
     val currentRoute = HomeRoute(tab, if (tab == Destination.Feed) filter else "")
     val hierarchyBack = sourceParentFolder?.let { HomeRoute(Destination.Feed, "folder:$it") }
@@ -225,7 +282,8 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
     var backAnimation by remember { mutableStateOf<Job?>(null) }
     var finishingBack by remember { mutableStateOf(false) }
     PredictiveBackHandler(
-        enabled = (selected != null || hierarchyBack != null) && drawerState.targetValue == DrawerValue.Closed
+        enabled = (showSettings || selected != null || hierarchyBack != null) &&
+            drawerState.targetValue == DrawerValue.Closed
     ) { events ->
         if (finishingBack) {
             events.collect {}
@@ -251,7 +309,9 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                     backProgress.animateTo(2f, tween(durationMillis = 240, easing = LinearOutSlowInEasing))
                 }
                 backProgress.snapTo(0f)
-                if (selected != null) {
+                if (showSettings) {
+                    closeSettings()
+                } else if (selected != null) {
                     selectedId = null
                 } else if (hierarchyBack != null) {
                     tab = hierarchyBack.tab
@@ -542,7 +602,7 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = selected == null && backProgress.value == 0f,
+        gesturesEnabled = !showSettings && selected == null && backProgress.value == 0f,
         drawerContent = {
             FeedDrawer(
                 drawerState = drawerState,
@@ -554,21 +614,27 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                     sourceParentFolder = null
                     tab = Destination.Feed
                     scope.launch { drawerState.close() }
+                },
+                onSettings = {
+                    scope.launch {
+                        drawerState.close()
+                        showSettings = true
+                    }
                 }
             )
         }
     ) {
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
             val previewing = backProgress.value > 0f
-            val previewRoute = if (previewing && selected == null) hierarchyBack else null
+            val previewRoute = if (previewing && !showSettings && selected == null) hierarchyBack else null
             val homeRoutes = when {
-                selected != null && !previewing -> emptyList()
+                (showSettings || selected != null) && !previewing -> emptyList()
                 previewRoute != null && previewRoute != currentRoute -> listOf(previewRoute, currentRoute)
                 else -> listOf(currentRoute)
             }
             homeRoutes.forEach { route ->
                 key(route) {
-                    val isPreview = route != currentRoute || selected != null
+                    val isPreview = route != currentRoute || showSettings || selected != null
                     val modifier = when {
                         isPreview -> Modifier.clearAndSetSemantics {}.blockPointerInput()
                         previewing -> Modifier.predictiveBackLayer(backProgress.value, swipeDirection)
@@ -579,7 +645,20 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                     }
                 }
             }
-            if (selected != null) {
+            if (showSettings) {
+                Box(Modifier.fillMaxSize().predictiveBackLayer(backProgress.value, swipeDirection)) {
+                    SettingsScreen(
+                        snackbar = snackbar,
+                        importing = importing,
+                        error = importError,
+                        onBack = ::closeSettings,
+                        onImport = {
+                            // Document providers can report OPML files as generic binary files.
+                            opmlPicker.launch(arrayOf("*/*"))
+                        }
+                    )
+                }
+            } else if (selected != null) {
                 Box(Modifier.fillMaxSize().predictiveBackLayer(backProgress.value, swipeDirection)) {
                     Reader(selected, sources[selected.source]?.title, { selectedId = null },
                         { updateStory(selected.id) { it.copy(saved = !it.saved) } }, share)
@@ -588,7 +667,7 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
             if (finishingBack) Box(Modifier.matchParentSize().blockPointerInput())
         }
     }
-    if (selected != null) return
+    if (showSettings || selected != null) return
 
     if (showReminders) {
         RemindersDialog(
@@ -981,7 +1060,11 @@ private fun Reader(story: Story, source: String?, back: () -> Unit, save: () -> 
 @Composable
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 private fun AddDialog(
-    folders: List<String>, adding: Boolean, error: String?, dismiss: () -> Unit, add: (String, String?) -> Unit
+    folders: List<String>,
+    adding: Boolean,
+    error: String?,
+    dismiss: () -> Unit,
+    add: (String, String?) -> Unit
 ) {
     var url by rememberSaveable { mutableStateOf("") }
     var folder by rememberSaveable { mutableStateOf<String?>(null) }

@@ -15,7 +15,8 @@ internal fun FeedDrawer(
     drawerState: DrawerState,
     library: Library,
     selectedFilter: String?,
-    onSelect: (String) -> Unit
+    onSelect: (String) -> Unit,
+    onSettings: () -> Unit
 ) {
     val counts = library.sources.groupingBy { it.folder }.eachCount()
     ModalDrawerSheet(
@@ -50,6 +51,10 @@ internal fun FeedDrawer(
                     }
                 }
             }
+        }
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            HorizontalDivider(Modifier.padding(bottom = 8.dp))
+            FeedDrawerItem("設定", FiidoIcons.Settings, selected = false, onClick = onSettings)
         }
     }
 }

@@ -1,8 +1,15 @@
 package com.yamato3010.fiido
 
 import android.content.ContextWrapper
+import android.net.Uri
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.core.app.ActivityOptionsCompat
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -36,6 +43,63 @@ import java.util.UUID
 @RunWith(AndroidJUnit4::class)
 class FolderNavigationTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun settingsOpensOpmlPickerAndReturnsToThePreviousTab() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val directory = File(context.cacheDir, "fiido-settings-${UUID.randomUUID()}")
+        check(directory.mkdir())
+        try {
+            val storage = FeedStorage(object : ContextWrapper(context) {
+                override fun getFilesDir(): File = directory
+            })
+            val opml = File(directory, "empty.opml").apply { writeText("<opml><body/></opml>") }
+            val registryOwner = object : ActivityResultRegistryOwner {
+                override val activityResultRegistry = object : ActivityResultRegistry() {
+                    override fun <I, O> onLaunch(
+                        requestCode: Int,
+                        contract: ActivityResultContract<I, O>,
+                        input: I,
+                        options: ActivityOptionsCompat?
+                    ) {
+                        dispatchResult(requestCode, Uri.fromFile(opml))
+                    }
+                }
+            }
+            compose.setContent {
+                CompositionLocalProvider(LocalActivityResultRegistryOwner provides registryOwner) {
+                    FiidoTheme { Fiido(storage) {} }
+                }
+            }
+            compose.onNode(hasText("保存済み") and hasClickAction()).performClick()
+            compose.onNodeWithContentDescription("サイドメニューを開く").performClick()
+            compose.onNodeWithText("設定").performClick()
+            compose.onNodeWithText("OPMLをインポート").assertIsDisplayed().performClick()
+            compose.waitUntil(5_000) {
+                compose.onAllNodes(hasText("OPMLに有効な購読先がありません")).fetchSemanticsNodes().isNotEmpty()
+            }
+
+            startBackGesture(BackEventCompat.EDGE_LEFT)
+            compose.onNodeWithText("OPMLをインポート").assertIsDisplayed()
+            compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.dispatchOnBackCancelled() }
+            compose.onNodeWithText("OPMLをインポート").assertIsDisplayed()
+
+            startBackGesture(BackEventCompat.EDGE_RIGHT)
+            compose.mainClock.autoAdvance = false
+            try {
+                compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+                compose.mainClock.advanceTimeBy(80)
+                compose.onNodeWithText("OPMLをインポート").assertIsDisplayed()
+            } finally {
+                compose.mainClock.autoAdvance = true
+            }
+            compose.onNodeWithText("保存した記事はありません").assertIsDisplayed()
+            compose.onNodeWithContentDescription("フィードを追加").performClick()
+            compose.onNodeWithText("OPMLをインポート").assertDoesNotExist()
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
 
     @Test
     fun overviewOpensFeedsAndFolderSettingsChangeMembership() {
