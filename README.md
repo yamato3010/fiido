@@ -1,28 +1,30 @@
 # fiido
 
-Kotlin / Jetpack Compose 製の Android フィードリーダー。
+fiidoは、ブログやニュース、YouTubeの更新をまとめて読めるAndroid向けのRSSフィードリーダーです。KotlinとJetpack Composeで開発しています。
 
-## 開発
+## 入手方法
 
-JDK 25、Android SDK `platforms;android-37.0`、Build Tools `36.0.0` を用意します。
-Android Studio の Gradle JDK も JDK 25 に設定してください。
+Android 7.0以降に対応しています。[GitHub Releases](https://github.com/yamato3010/fiido/releases) に公開されたAPKをダウンロードしてインストールできます。
+
+配布版は起動時に更新を確認します。「設定 → アプリの更新」から確認・ダウンロードし、Androidの確認画面でインストールできます。
+
+## 主な機能
+
+- RSS・AtomフィードやYouTubeチャンネルの購読
+- フォルダによる整理、既読管理、記事の保存
+- アプリ内リーダーでの閲覧と、文字サイズ・フォント・背景の変更
+- OPMLファイルからの購読先のインポート
+- ライト・ダークテーマに対応し、Material 3 Expressiveを取り入れたデザイン
+
+
+## ビルド
+
+JDK 25、Android SDK 37、Build Tools 36.0.0を用意し、リポジトリのルートで実行します。Android StudioのGradle JDKもJDK 25に設定してください。
 
 ```sh
-./gradlew :app:testDebugUnitTest :app:lintDebug :app:assembleDebug
+./gradlew :app:assembleDebug
 ```
 
-Debug APK: `app/build/outputs/apk/debug/app-debug.apk`
+APKは `app/build/outputs/apk/debug/app-debug.apk` に生成されます。
 
-## アプリの更新
-
-GitHub Releases の配布版は、起動時に新しいバージョンを自動確認します。「設定 → アプリの更新」から確認・ダウンロードし、Android の確認画面でインストールできます。Debug 版は対象外です。
-
-## GitHub と CI/CD
-
-[初回接続、署名鍵、Secrets 登録、リリースの手順](docs/github-setup.md) を参照してください。
-
-- ブランチへの push / PR: ユニットテスト、Android Lint、Debug APK のビルド。Actions の Artifacts に APK とレポートを保存。
-- `v1.0.0` などのタグの push: テストと Lint、署名付き Release APK のビルド・署名検証後、GitHub Releases に APK と SHA-256 を公開。
-- 通常の CI は Secrets 不要。配布には署名用の Secrets 4 項目が必要。
-
-CI はエミュレーターによる `androidTest` を実行しません。UI テストは端末またはエミュレーターを接続して `./gradlew :app:connectedDebugAndroidTest` で実行できます。
+テストとLintは `./gradlew :app:testDebugUnitTest :app:lintDebug` で実行できます。
