@@ -146,13 +146,14 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
             title = { Text("fiidoの更新があります") },
             text = { Text("バージョン ${appUpdates.update?.versionName} をインストールできます。") },
             confirmButton = {
-                TextButton(onClick = {
-                    appUpdates.showPrompt = false
-                    showSettings = true
-                }) { Text("更新画面を開く") }
-            },
-            dismissButton = {
-                TextButton(onClick = { appUpdates.showPrompt = false }) { Text("あとで") }
+                Column(horizontalAlignment = Alignment.End) {
+                    TextButton(onClick = {
+                        appUpdates.showPrompt = false
+                        showSettings = true
+                    }) { Text("更新画面を開く") }
+                    TextButton(onClick = appUpdates::skipVersion) { Text("このバージョンをスキップ") }
+                    TextButton(onClick = { appUpdates.showPrompt = false }) { Text("あとで") }
+                }
             }
         )
     }
