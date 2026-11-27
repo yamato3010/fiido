@@ -3,6 +3,7 @@ package com.yamato3010.fiido
 import android.content.Intent
 import android.content.ActivityNotFoundException
 import android.net.Uri
+import android.os.SystemClock
 import android.os.Bundle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -39,14 +41,21 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -155,7 +164,11 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
             }.sortedByDescending { it.date }
     }
 
-    fun open(story: Story) {
+    var readerReturnBounds by remember { mutableStateOf<Rect?>(null) }
+    var homeOrigin by remember { mutableStateOf(Offset.Zero) }
+
+    fun open(story: Story, bounds: Rect?) {
+        readerReturnBounds = bounds?.takeUnless { it.isEmpty }?.translate(-homeOrigin)
         if (!story.read) updateStory(story.id) { it.copy(read = true) }
         selectedId = story.id
     }
@@ -293,12 +306,16 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
             return@PredictiveBackHandler
         }
         backAnimation?.cancel()
+        val returningToArticle = !showSettings && selected != null && readerReturnBounds != null
+        val velocity = VelocityTracker()
         var receivedProgress = false
         try {
             events.collect { event ->
                 receivedProgress = true
                 swipeDirection = if (event.swipeEdge == BackEventCompat.EDGE_RIGHT) -1f else 1f
-                backProgress.snapTo(event.progress)
+                val progress = if (returningToArticle) event.progress * 0.35f else event.progress
+                velocity.addPosition(SystemClock.uptimeMillis(), Offset(progress, 0f))
+                backProgress.snapTo(progress)
             }
         } catch (cancelled: CancellationException) {
             backAnimation = scope.launch { backProgress.animateTo(0f, spring()) }
@@ -309,7 +326,15 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
         backAnimation = scope.launch {
             try {
                 if (receivedProgress && backProgress.value > 0f) {
-                    backProgress.animateTo(2f, tween(durationMillis = 240, easing = LinearOutSlowInEasing))
+                    if (returningToArticle) {
+                        velocity.addPosition(SystemClock.uptimeMillis(), Offset(backProgress.value, 0f))
+                        backProgress.animateTo(
+                            1f, spring(dampingRatio = 1f, stiffness = 450f),
+                            initialVelocity = velocity.calculateVelocity().x.coerceIn(-2f, 4f)
+                        )
+                    } else {
+                        backProgress.animateTo(2f, tween(durationMillis = 240, easing = LinearOutSlowInEasing))
+                    }
                 }
                 backProgress.snapTo(0f)
                 if (showSettings) {
@@ -579,7 +604,7 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                                             } else {
                                                 items(filtered, key = { it.id }) { story ->
                                                     StoryCard(story, sources[story.source]?.title,
-                                                        { open(story) }, { updateStory(story.id) { it.copy(saved = !it.saved) } })
+                                                        { bounds -> open(story, bounds) }, { updateStory(story.id) { it.copy(saved = !it.saved) } })
                                                 }
                                             }
                                         }
@@ -601,7 +626,7 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                                         }
                                         items(saved, key = { it.id }) { story ->
                                             StoryCard(story, sources[story.source]?.title,
-                                                { open(story) }, { updateStory(story.id) { it.copy(saved = !it.saved) } })
+                                                { bounds -> open(story, bounds) }, { updateStory(story.id) { it.copy(saved = !it.saved) } })
                                         }
                                     }
                                 }
@@ -645,8 +670,11 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
             )
         }
     ) {
-        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
-            val previewing = backProgress.value > 0f
+        Box(
+            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)
+                .onGloballyPositioned { homeOrigin = it.positionInRoot() }
+        ) {
+            val previewing by remember { derivedStateOf { backProgress.value > 0f } }
             val previewRoute = if (previewing && !showSettings && selected == null) hierarchyBack else null
             val homeRoutes = when {
                 (showSettings || selected != null) && !previewing -> emptyList()
@@ -681,7 +709,9 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                     )
                 }
             } else if (selected != null) {
-                Box(Modifier.fillMaxSize().predictiveBackLayer(backProgress.value, swipeDirection)) {
+                val returnLayer = readerReturnBounds?.let { Modifier.readerReturnLayer({ backProgress.value }, it) }
+                    ?: Modifier.predictiveBackLayer(backProgress.value, swipeDirection)
+                Box(Modifier.fillMaxSize().then(returnLayer)) {
                     key(selected.id, selected.link) {
                         Reader(selected, sources[selected.source]?.title, { selectedId = null },
                             { updateStory(selected.id) { it.copy(saved = !it.saved) } }, share)
@@ -824,6 +854,33 @@ private fun Modifier.predictiveBackLayer(progress: Float, direction: Float): Mod
     clip = progress > 0f
 }
 
+private fun Modifier.readerReturnLayer(progress: () -> Float, bounds: Rect): Modifier = graphicsLayer {
+    val fraction = progress().coerceIn(0f, 1f)
+    if (fraction <= 0f || size.isEmpty()) return@graphicsLayer
+
+    val center = Offset(size.width / 2f, size.height / 2f)
+    val displacement = bounds.center - center
+    val targetScale = maxOf(bounds.width / size.width, bounds.height / size.height).coerceAtMost(1f)
+    val scale = 1f + (targetScale - 1f) * fraction
+
+    scaleX = scale
+    scaleY = scale
+    translationX = displacement.x * fraction
+    translationY = displacement.y * fraction
+    val fade = ((fraction - 0.65f) / 0.35f).coerceIn(0f, 1f)
+    alpha = 1f - fade * fade * (3f - 2f * fade)
+    val corner = CornerRadius(24.dp.toPx() * (fraction / 0.35f).coerceAtMost(1f) / scale)
+    shape = GenericShape { layerSize, _ ->
+        // Crop the shrinking reader to the article's aspect ratio without stretching its contents.
+        val width = (layerSize.width + (bounds.width - layerSize.width) * fraction) / scale
+        val height = (layerSize.height + (bounds.height - layerSize.height) * fraction) / scale
+        val left = (layerSize.width - width) / 2f
+        val top = (layerSize.height - height) / 2f
+        addRoundRect(RoundRect(Rect(left, top, left + width, top + height), corner))
+    }
+    clip = true
+}
+
 private fun todayPublicationTimes(): LongRange {
     val day = Calendar.getInstance().apply {
         set(Calendar.HOUR_OF_DAY, 0)
@@ -957,7 +1014,8 @@ private fun SourceCard(source: Source, subscribed: Boolean, adding: Boolean, onC
 }
 
 @Composable
-private fun StoryCard(story: Story, title: String?, open: () -> Unit, toggleSaved: () -> Unit) {
+private fun StoryCard(story: Story, title: String?, open: (Rect?) -> Unit, toggleSaved: () -> Unit) {
+    var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val palette = MaterialTheme.colorScheme
     val color by animateColorAsState(
         if (story.read) palette.surfaceContainerLow else palette.secondaryContainer,
@@ -966,7 +1024,8 @@ private fun StoryCard(story: Story, title: String?, open: () -> Unit, toggleSave
     )
     val contentColor = if (story.read) palette.onSurface else palette.onSecondaryContainer
     Surface(
-        onClick = open,
+        onClick = { open(coordinates?.takeIf { it.isAttached }?.boundsInRoot()) },
+        modifier = Modifier.onGloballyPositioned { coordinates = it },
         shape = if (story.read) MaterialTheme.shapes.medium else RoundedCornerShape(28.dp, 28.dp, 28.dp, 12.dp),
         color = color,
         contentColor = contentColor

@@ -22,7 +22,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,14 +64,19 @@ internal fun groupFeedStories(stories: List<Story>): List<List<Story>> {
 internal fun FeedStoryCard(
     stories: List<Story>,
     sourceTitle: String?,
-    onOpen: (Story) -> Unit,
+    onOpen: (Story, Rect?) -> Unit,
     onToggleSaved: (Story) -> Unit
 ) {
     val palette = MaterialTheme.colorScheme
     val single = stories.singleOrNull()
     val cardModifier = Modifier.fillMaxWidth()
+    var cardCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
     Surface(
-        modifier = if (single == null) cardModifier else cardModifier.clickable(role = Role.Button) { onOpen(single) },
+        modifier = if (single == null) cardModifier else cardModifier
+            .onGloballyPositioned { cardCoordinates = it }
+            .clickable(role = Role.Button) {
+                onOpen(single, cardCoordinates?.takeIf { it.isAttached }?.boundsInRoot())
+            },
         shape = MaterialTheme.shapes.medium,
         color = palette.surfaceContainer
     ) {
@@ -91,7 +100,11 @@ internal fun FeedStoryCard(
                 if (single == null) HorizontalDivider(color = palette.outlineVariant)
                 val rowModifier = Modifier.fillMaxWidth()
                 val articleModifier = if (single == null) {
-                    rowModifier.clickable(role = Role.Button) { onOpen(story) }
+                    var coordinates by remember(story.id) { mutableStateOf<LayoutCoordinates?>(null) }
+                    rowModifier.onGloballyPositioned { coordinates = it }
+                        .clickable(role = Role.Button) {
+                            onOpen(story, coordinates?.takeIf { it.isAttached }?.boundsInRoot())
+                        }
                 } else {
                     rowModifier
                 }
