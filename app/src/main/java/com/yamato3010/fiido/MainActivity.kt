@@ -290,6 +290,7 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
     }
 
     val selected = library.stories.firstOrNull { it.id == selectedId }
+    if (selected == null) ReaderSystemBars(MaterialTheme.colorScheme)
     val currentRoute = HomeRoute(tab, if (tab == Destination.Feed) filter else "")
     val hierarchyBack = sourceParentFolder?.let { HomeRoute(Destination.Feed, "folder:$it") }
         ?: if (returnToOverview) HomeRoute(Destination.Feed, "overview") else null

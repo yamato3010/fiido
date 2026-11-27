@@ -18,6 +18,7 @@ internal object FiidoIcons {
     val Calendar = icon("Calendar", "M4 6H20V20H4ZM8 4V8M16 4V8M4 11H20M9 15H15")
     val More = icon("More", "M5 12H5.1M12 12H12.1M19 12H19.1")
     val Settings = icon("Settings", "M4 6H20M4 12H20M4 18H20M8 4V8M15 10V14M10 16V20")
+    val Palette = icon("Palette", "M12 3C7 3 3 7 3 12S7 21 12 21H14C16 21 16 18 14 17C13 16 14 14 16 14H18C22 14 22 10 20 7C18 4 15 3 12 3ZM7 11H7.1M9 7H9.1M14 6H14.1M18 9H18.1")
     val Folder = icon("Folder", "M3 6H9L11 8H21V19H3Z")
     val Add = icon("Add", "M5 12H19M12 5V19")
     val Inbox = icon("Inbox", "M3 14L6 5H18L21 14V20H3ZM3 14H9L10 16H14L15 14H21")

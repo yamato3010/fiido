@@ -1,8 +1,10 @@
 package com.yamato3010.fiido
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -10,6 +12,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.testTag
+import com.yamato3010.fiido.ui.theme.LocalThemePreferences
+import com.yamato3010.fiido.ui.theme.ThemeMode
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -36,6 +41,8 @@ internal fun SettingsScreen(
                 Modifier.widthIn(max = 680.dp).fillMaxWidth()
                     .verticalScroll(rememberScrollState()).padding(horizontal = 22.dp, vertical = 12.dp)
             ) {
+                ThemeSettingsCard()
+                Spacer(Modifier.height(24.dp))
                 Text(
                     "購読",
                     Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -58,6 +65,64 @@ internal fun SettingsScreen(
                         color = MaterialTheme.colorScheme.error,
                         style = MaterialTheme.typography.bodyMedium
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemeSettingsCard() {
+    val preferences = LocalThemePreferences.current
+    val colors = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("見た目", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleMedium)
+        Surface(shape = MaterialTheme.shapes.large, color = colors.surfaceContainerLow) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(FiidoIcons.Palette, null)
+                    Text("テーマ", Modifier.padding(start = 12.dp), style = MaterialTheme.typography.titleSmall)
+                }
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                    ThemeMode.entries.forEachIndexed { index, mode ->
+                        SegmentedButton(
+                            selected = preferences.mode == mode,
+                            onClick = { preferences.updateMode(mode) },
+                            shape = SegmentedButtonDefaults.itemShape(index, ThemeMode.entries.size)
+                        ) { Text(mode.title, style = MaterialTheme.typography.labelMedium) }
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().testTag("dynamic_color_switch")
+                        .toggleable(value = preferences.dynamicColor,
+                            enabled = preferences.supportsDynamicColor, role = Role.Switch,
+                            onValueChange = preferences::updateDynamicColor)
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("壁紙の色を使う", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            if (preferences.supportsDynamicColor) "Material You · 壁紙に合わせた配色"
+                            else "Material YouはAndroid 12以降で利用できます",
+                            style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = preferences.dynamicColor, onCheckedChange = null,
+                        enabled = preferences.supportsDynamicColor)
+                }
+                HorizontalDivider(color = colors.outlineVariant)
+                Text("現在の配色", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    listOf("メイン" to colors.primary, "サブ" to colors.secondary, "アクセント" to colors.tertiary)
+                        .forEach { (label, color) ->
+                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Box(Modifier.fillMaxWidth().height(30.dp).background(color, MaterialTheme.shapes.small))
+                                Text(label, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                            }
+                        }
                 }
             }
         }
