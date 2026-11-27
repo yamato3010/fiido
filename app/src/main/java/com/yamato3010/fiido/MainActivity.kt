@@ -1088,7 +1088,23 @@ private fun Reader(story: Story, source: String?, back: () -> Unit, save: () -> 
     val context = LocalContext.current
     val page = remember(story.link) { Uri.parse(story.link).takeIf { it.isWebPage() } }
     val youtube = story.source.startsWith("https://www.youtube.com/feeds/")
-    var fontSize by rememberSaveable { mutableIntStateOf(17) }
+    val readerPreferences = remember(context) {
+        context.getSharedPreferences("reader_appearance", android.content.Context.MODE_PRIVATE)
+    }
+    var fontSize by rememberSaveable {
+        mutableIntStateOf(readerPreferences.getInt("font_size", 17).coerceIn(14, 30))
+    }
+    var font by rememberSaveable {
+        mutableStateOf(ReaderFont.entries.firstOrNull {
+            it.name == readerPreferences.getString("font", null)
+        } ?: ReaderFont.SansSerif)
+    }
+    var showReaderSettings by rememberSaveable { mutableStateOf(false) }
+    var background by rememberSaveable {
+        mutableStateOf(ReaderBackground.entries.firstOrNull {
+            it.name == readerPreferences.getString("background", null)
+        } ?: ReaderBackground.Standard)
+    }
     var fullText by remember { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
@@ -1104,95 +1120,122 @@ private fun Reader(story: Story, source: String?, back: () -> Unit, save: () -> 
         }
     }
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbar) },
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow
-                ),
-                title = { Text("リーダー") },
-                navigationIcon = { IconButton(onClick = back) { Icon(FiidoIcons.ArrowBack, "戻る") } },
-                actions = {
-                    IconButton(onClick = { fontSize = if (fontSize == 23) 17 else fontSize + 3 }) {
-                        Icon(FiidoIcons.FormatSize, "文字サイズを変更")
-                    }
-                    BookmarkButton(story.saved, save)
-                    IconButton(onClick = { share(story.link) }, enabled = story.link.isNotBlank()) {
-                        Icon(FiidoIcons.Share, "共有")
-                    }
-                }
-            )
-        }
-    ) { insets ->
-        BoxWithConstraints(Modifier.padding(insets).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-            Column(Modifier.width(minOf(maxWidth, 670.dp)).verticalScroll(rememberScrollState()).padding(24.dp)) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = MaterialTheme.shapes.extraLarge,
-                    color = MaterialTheme.colorScheme.primaryContainer
-                ) {
-                    Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        source?.let { Text(it, style = MaterialTheme.typography.labelLarge) }
-                        Text(story.title, style = MaterialTheme.typography.headlineLarge)
-                        if (story.date > 0) {
-                            Text(
-                                DateFormat.getDateInstance(DateFormat.LONG, Locale.JAPAN).format(Date(story.date)),
-                                style = MaterialTheme.typography.bodyMedium
-                            )
+    val appColors = MaterialTheme.colorScheme
+    MaterialTheme(colorScheme = readerColorScheme(background, appColors)) {
+        ReaderSystemBars(MaterialTheme.colorScheme)
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+            snackbarHost = { SnackbarHost(snackbar) },
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+                    ),
+                    title = { Text("リーダー") },
+                    navigationIcon = { IconButton(onClick = back) { Icon(FiidoIcons.ArrowBack, "戻る") } },
+                    actions = {
+                        IconButton(onClick = { showReaderSettings = true }) {
+                            Icon(FiidoIcons.FormatSize, "リーダー表示設定")
+                        }
+                        BookmarkButton(story.saved, save)
+                        IconButton(onClick = { share(story.link) }, enabled = story.link.isNotBlank()) {
+                            Icon(FiidoIcons.Share, "共有")
                         }
                     }
-                }
-                if (page != null) {
-                    FlowRow(
-                        Modifier.padding(top = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                )
+            }
+        ) { insets ->
+            BoxWithConstraints(Modifier.padding(insets).fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                Column(Modifier.width(minOf(maxWidth, 670.dp)).verticalScroll(rememberScrollState()).padding(24.dp)) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = MaterialTheme.shapes.extraLarge,
+                        color = MaterialTheme.colorScheme.primaryContainer
                     ) {
-                        if (fullText == null && !youtube) {
-                            FilledTonalButton(enabled = !loading, onClick = {
-                                loading = true
-                                scope.launch {
-                                    try {
-                                        val text = try {
-                                            fetchArticleText(story.link)
-                                        } catch (cancelled: CancellationException) {
-                                            throw cancelled
-                                        } catch (_: Exception) {
-                                            null
-                                        }
-                                        if (text != null && text.length >= story.body.length) {
-                                            fullText = text
-                                        } else {
-                                            openBrowser()
-                                        }
-                                    } finally {
-                                        loading = false
-                                    }
-                                }
-                            }) {
-                                Text(if (loading) "全文を読み込み中…" else "全文を読み込む")
+                        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            source?.let { Text(it, style = MaterialTheme.typography.labelLarge) }
+                            Text(story.title, style = MaterialTheme.typography.headlineLarge, fontFamily = font.family)
+                            if (story.date > 0) {
+                                Text(
+                                    DateFormat.getDateInstance(DateFormat.LONG, Locale.JAPAN).format(Date(story.date)),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
                             }
                         }
-                        TextButton(onClick = ::openBrowser, enabled = !loading) {
-                            Text(if (youtube) "YouTubeを開く" else "元ページを開く")
+                    }
+                    if (page != null) {
+                        FlowRow(
+                            Modifier.padding(top = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (fullText == null && !youtube) {
+                                FilledTonalButton(enabled = !loading, onClick = {
+                                    loading = true
+                                    scope.launch {
+                                        try {
+                                            val text = try {
+                                                fetchArticleText(story.link)
+                                            } catch (cancelled: CancellationException) {
+                                                throw cancelled
+                                            } catch (_: Exception) {
+                                                null
+                                            }
+                                            if (text != null && text.length >= story.body.length) {
+                                                fullText = text
+                                            } else {
+                                                openBrowser()
+                                            }
+                                        } finally {
+                                            loading = false
+                                        }
+                                    }
+                                }) {
+                                    Text(if (loading) "全文を読み込み中…" else "全文を読み込む")
+                                }
+                            }
+                            TextButton(onClick = ::openBrowser, enabled = !loading) {
+                                Text(if (youtube) "YouTubeを開く" else "元ページを開く")
+                            }
                         }
                     }
-                }
-                Spacer(Modifier.height(20.dp))
-                val body = fullText ?: story.body
-                if (body.isNotBlank() || story.images.isEmpty()) {
-                    Text(body.ifBlank { "このフィードには記事本文が含まれていません。" },
-                        fontSize = fontSize.sp, lineHeight = (fontSize * 1.65f).sp)
-                }
-                story.images.forEachIndexed { index, image ->
-                    AsyncImage(
-                        model = image,
-                        contentDescription = "記事の画像 ${index + 1}",
-                        modifier = Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(max = 480.dp),
-                        contentScale = ContentScale.Fit
-                    )
+                    Spacer(Modifier.height(20.dp))
+                    val body = fullText ?: story.body
+                    if (body.isNotBlank() || story.images.isEmpty()) {
+                        Text(body.ifBlank { "このフィードには記事本文が含まれていません。" },
+                            fontFamily = font.family, fontSize = fontSize.sp, lineHeight = (fontSize * 1.65f).sp)
+                    }
+                    story.images.forEachIndexed { index, image ->
+                        AsyncImage(
+                            model = image,
+                            contentDescription = "記事の画像 ${index + 1}",
+                            modifier = Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(max = 480.dp),
+                            contentScale = ContentScale.Fit
+                        )
+                    }
                 }
             }
+        }
+        if (showReaderSettings) {
+            ReaderSettingsSheet(
+                fontSize = fontSize,
+                font = font,
+                background = background,
+                appColors = appColors,
+                onFontSizeChange = {
+                    fontSize = it
+                    readerPreferences.edit().putInt("font_size", it).apply()
+                },
+                onFontChange = {
+                    font = it
+                    readerPreferences.edit().putString("font", it.name).apply()
+                },
+                onBackgroundChange = {
+                    background = it
+                    readerPreferences.edit().putString("background", it.name).apply()
+                },
+                onDismiss = { showReaderSettings = false }
+            )
         }
     }
 }
