@@ -146,6 +146,14 @@ internal object FeedClient {
     }
 
     private fun download(url: URL): Pair<URL, String> {
+        val response = downloadHttp(url)
+        val declared = response.charset
+            ?: Regex("""<\?xml[^>]*encoding=["']([^"']+)""")
+                .find(String(response.bytes, 0, minOf(response.bytes.size, 180), Charsets.US_ASCII))?.groupValues?.get(1)
+        return response.url to response.bytes.toString(declared?.let { charset(it) } ?: Charsets.UTF_8)
+    }
+
+    internal fun downloadHttp(url: URL, htmlOnly: Boolean = false): HttpPage {
         var current = url
         repeat(6) {
             require(current.protocol in setOf("http", "https")) { "HTTPまたはHTTPSのURLを入力してください" }
@@ -167,6 +175,10 @@ internal object FeedClient {
                     return@repeat
                 }
                 check(status in 200..299) { "HTTP $status" }
+                if (htmlOnly && connection.contentType != null) {
+                    val mime = connection.contentType.substringBefore(';').trim().lowercase(Locale.ROOT)
+                    check(mime in setOf("text/html", "application/xhtml+xml")) { "HTMLページではありません" }
+                }
                 val bytes = connection.inputStream.use { input ->
                     val output = java.io.ByteArrayOutputStream()
                     val buffer = ByteArray(8192)
@@ -180,15 +192,15 @@ internal object FeedClient {
                 }
                 val declared = Regex("charset=([A-Za-z0-9_-]+)", RegexOption.IGNORE_CASE)
                     .find(connection.contentType.orEmpty())?.groupValues?.get(1)
-                    ?: Regex("""<\?xml[^>]*encoding=["']([^"']+)""")
-                        .find(String(bytes, 0, minOf(bytes.size, 180), Charsets.US_ASCII))?.groupValues?.get(1)
-                return connection.url to bytes.toString(declared?.let { charset(it) } ?: Charsets.UTF_8)
+                return HttpPage(connection.url, bytes, declared)
             } finally {
                 connection.disconnect()
             }
         }
         error("リダイレクトの回数が多すぎます")
     }
+
+    internal data class HttpPage(val url: URL, val bytes: ByteArray, val charset: String?)
 
     internal fun parse(url: URL, xml: String, folder: String?): Pair<Source, List<Story>> {
         val parser = Xml.newPullParser()

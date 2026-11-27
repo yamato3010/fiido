@@ -1,6 +1,8 @@
 package com.yamato3010.fiido
 
 import android.content.Intent
+import android.content.ActivityNotFoundException
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -47,7 +49,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -675,8 +676,10 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                 }
             } else if (selected != null) {
                 Box(Modifier.fillMaxSize().predictiveBackLayer(backProgress.value, swipeDirection)) {
-                    Reader(selected, sources[selected.source]?.title, { selectedId = null },
-                        { updateStory(selected.id) { it.copy(saved = !it.saved) } }, share)
+                    key(selected.id, selected.link) {
+                        Reader(selected, sources[selected.source]?.title, { selectedId = null },
+                            { updateStory(selected.id) { it.copy(saved = !it.saved) } }, share)
+                    }
                 }
             }
             if (finishingBack) Box(Modifier.matchParentSize().blockPointerInput())
@@ -1017,10 +1020,25 @@ internal fun EmptyCard(icon: ImageVector, title: String, caption: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Reader(story: Story, source: String?, back: () -> Unit, save: () -> Unit, share: (String) -> Unit) {
-    val uri = LocalUriHandler.current
+    val context = LocalContext.current
+    val page = remember(story.link) { Uri.parse(story.link).takeIf { it.isWebPage() } }
+    val youtube = story.source.startsWith("https://www.youtube.com/feeds/")
     var fontSize by rememberSaveable { mutableIntStateOf(17) }
+    var fullText by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+
+    fun openBrowser() {
+        if (page != null) {
+            try {
+                openArticleBrowser(context, page)
+            } catch (_: ActivityNotFoundException) {
+                scope.launch { snackbar.showSnackbar("ブラウザを開けませんでした") }
+            }
+        }
+    }
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
@@ -1060,9 +1078,45 @@ private fun Reader(story: Story, source: String?, back: () -> Unit, save: () -> 
                         }
                     }
                 }
-                Spacer(Modifier.height(24.dp))
-                if (story.body.isNotBlank() || story.images.isEmpty()) {
-                    Text(story.body.ifBlank { "このフィードには記事本文が含まれていません。" },
+                if (page != null) {
+                    FlowRow(
+                        Modifier.padding(top = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (fullText == null && !youtube) {
+                            FilledTonalButton(enabled = !loading, onClick = {
+                                loading = true
+                                scope.launch {
+                                    try {
+                                        val text = try {
+                                            fetchArticleText(story.link)
+                                        } catch (cancelled: CancellationException) {
+                                            throw cancelled
+                                        } catch (_: Exception) {
+                                            null
+                                        }
+                                        if (text != null && text.length >= story.body.length) {
+                                            fullText = text
+                                        } else {
+                                            openBrowser()
+                                        }
+                                    } finally {
+                                        loading = false
+                                    }
+                                }
+                            }) {
+                                Text(if (loading) "全文を読み込み中…" else "全文を読み込む")
+                            }
+                        }
+                        TextButton(onClick = ::openBrowser, enabled = !loading) {
+                            Text(if (youtube) "YouTubeを開く" else "元ページを開く")
+                        }
+                    }
+                }
+                Spacer(Modifier.height(20.dp))
+                val body = fullText ?: story.body
+                if (body.isNotBlank() || story.images.isEmpty()) {
+                    Text(body.ifBlank { "このフィードには記事本文が含まれていません。" },
                         fontSize = fontSize.sp, lineHeight = (fontSize * 1.65f).sp)
                 }
                 story.images.forEachIndexed { index, image ->
@@ -1072,19 +1126,6 @@ private fun Reader(story: Story, source: String?, back: () -> Unit, save: () -> 
                         modifier = Modifier.padding(top = 12.dp).fillMaxWidth().heightIn(max = 480.dp),
                         contentScale = ContentScale.Fit
                     )
-                }
-                if (story.link.isNotBlank()) {
-                    FilledTonalButton(onClick = {
-                        try {
-                            uri.openUri(story.link)
-                        } catch (_: IllegalArgumentException) {
-                            scope.launch { snackbar.showSnackbar("リンクを開けませんでした") }
-                        }
-                    }, modifier = Modifier.padding(top = 20.dp)) {
-                        Icon(FiidoIcons.OpenInNew, null, Modifier.size(18.dp))
-                        Spacer(Modifier.width(8.dp))
-                        Text(if (story.source.startsWith("https://www.youtube.com/feeds/")) "YouTubeで開く" else "元の記事を開く")
-                    }
                 }
             }
         }
