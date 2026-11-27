@@ -361,7 +361,7 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                 Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center
             ) {
-                ShortNavigationBar(
+                NavigationBar(
                     modifier = Modifier.widthIn(max = 656.dp)
                         .shadow(6.dp, MaterialTheme.shapes.extraLarge)
                         .clip(MaterialTheme.shapes.extraLarge),
@@ -369,7 +369,7 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                     windowInsets = WindowInsets(0, 0, 0, 0)
                 ) {
                     Destination.entries.forEach { destination ->
-                        ShortNavigationBarItem(
+                        NavigationBarItem(
                             selected = screenTab == destination && !showingOverview,
                             onClick = {
                                 returnToOverview = false
@@ -381,7 +381,7 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                             label = { Text(destination.title) }
                         )
                         if (destination == Destination.Feed) {
-                            ShortNavigationBarItem(
+                            NavigationBarItem(
                                 selected = showingOverview,
                                 onClick = {
                                     returnToOverview = false
