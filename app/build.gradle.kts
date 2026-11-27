@@ -1,7 +1,20 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
+
+val releaseVersion = Properties().apply {
+    rootProject.file("release.properties").inputStream().use { load(it) }
+}
+val releaseVersionCode = releaseVersion.getProperty("versionCode").toInt()
+val releaseVersionName = releaseVersion.getProperty("versionName")
+require(releaseVersionCode in 1..2100000000) { "Invalid versionCode in release.properties" }
+require(releaseVersionName.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+"))) {
+    "versionName must use major.minor.patch format"
+}
+val releaseKeystore = providers.environmentVariable("FIIDO_KEYSTORE_PATH").orNull
 
 android {
     namespace = "com.yamato3010.fiido"
@@ -13,14 +26,26 @@ android {
         applicationId = "com.yamato3010.fiido"
         minSdk = 24
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = releaseVersionCode
+        versionName = releaseVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("githubRelease") {
+                storeFile = file(releaseKeystore)
+                storePassword = providers.environmentVariable("FIIDO_KEYSTORE_PASSWORD").get()
+                keyAlias = providers.environmentVariable("FIIDO_KEY_ALIAS").get()
+                keyPassword = providers.environmentVariable("FIIDO_KEY_PASSWORD").get()
+            }
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("githubRelease")
             optimization {
                 enable = true
                 packageScope = setOf("androidx.**", "kotlin.**", "kotlinx.**")

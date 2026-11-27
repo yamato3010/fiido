@@ -15,3 +15,13 @@
 local.properties
 
 /.kotlin/
+
+# Signing keys and local credentials
+*.jks
+*.keystore
+*.p12
+keystore.properties
+signing.properties
+.env
+.env.*
+!.env.example

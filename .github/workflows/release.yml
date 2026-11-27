@@ -1,0 +1,97 @@
+name: Release Android APK
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (e.g. v1.0.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - name: Validate release version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version_name=$(sed -n 's/^versionName=//p' release.properties)
+          version_code=$(sed -n 's/^versionCode=//p' release.properties)
+          if ! [[ "$version_name" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$RELEASE_TAG" == "v$version_name" ]]; then
+            echo "Tag must match v<versionName> in release.properties." >&2
+            exit 1
+          fi
+          if ! [[ "$version_code" =~ ^[1-9][0-9]{0,9}$ ]] || (( version_code > 2100000000 )); then
+            echo "versionCode must be a positive Android version code." >&2
+            exit 1
+          fi
+          echo "APK_NAME=fiido-$version_name.apk" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: platforms;android-37.0 build-tools;36.0.0
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-read-only: true
+      - name: Run unit tests and lint
+        run: ./gradlew --no-daemon --no-configuration-cache :app:testDebugUnitTest :app:lintDebug :app:lintRelease
+      - name: Build and verify signed release APK
+        env:
+          FIIDO_KEYSTORE_BASE64: ${{ secrets.FIIDO_KEYSTORE_BASE64 }}
+          FIIDO_KEYSTORE_PASSWORD: ${{ secrets.FIIDO_KEYSTORE_PASSWORD }}
+          FIIDO_KEY_ALIAS: ${{ secrets.FIIDO_KEY_ALIAS }}
+          FIIDO_KEY_PASSWORD: ${{ secrets.FIIDO_KEY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          : "${FIIDO_KEYSTORE_BASE64:?Missing FIIDO_KEYSTORE_BASE64}"
+          : "${FIIDO_KEYSTORE_PASSWORD:?Missing FIIDO_KEYSTORE_PASSWORD}"
+          : "${FIIDO_KEY_ALIAS:?Missing FIIDO_KEY_ALIAS}"
+          : "${FIIDO_KEY_PASSWORD:?Missing FIIDO_KEY_PASSWORD}"
+          umask 077
+          export FIIDO_KEYSTORE_PATH
+          FIIDO_KEYSTORE_PATH=$(mktemp "$RUNNER_TEMP/fiido-keystore.XXXXXX")
+          trap 'rm -f "$FIIDO_KEYSTORE_PATH"' EXIT
+          printf '%s' "$FIIDO_KEYSTORE_BASE64" | base64 --decode > "$FIIDO_KEYSTORE_PATH"
+          ./gradlew --no-daemon --no-configuration-cache :app:assembleRelease
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose app/build/outputs/apk/release/app-release.apk
+          cp app/build/outputs/apk/release/app-release.apk "$APK_NAME"
+          sha256sum "$APK_NAME" > "$APK_NAME.sha256"
+      - name: Upload reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-reports
+          path: app/build/reports/
+          retention-days: 14
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "$RELEASE_TAG" "$APK_NAME" "$APK_NAME.sha256" \
+            --verify-tag --generate-notes --latest
