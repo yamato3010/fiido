@@ -25,3 +25,6 @@ signing.properties
 .env
 .env.*
 !.env.example
+
+# Local docs
+/docs
