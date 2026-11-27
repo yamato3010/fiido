@@ -327,7 +327,8 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
         }
     }
 
-    val home: @Composable (HomeRoute, Boolean) -> Unit = { (screenTab, screenFilter), isPreview ->
+    val home: @Composable (HomeRoute, Boolean) -> Unit = { route, isPreview ->
+        val (screenTab, screenFilter) = route
         val showingOverview = screenTab == Destination.Feed && screenFilter == "overview"
         val bottomBar: @Composable () -> Unit = {
             Box(
@@ -373,11 +374,7 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
 
         val currentFolder = screenFilter.removePrefix("folder:").takeIf { screenFilter.startsWith("folder:") && it in library.folders }
         val currentSource = screenFilter.takeIf { it.startsWith("source:") }?.removePrefix("source:")?.let(sources::get)
-        Scaffold(
-            containerColor = MaterialTheme.colorScheme.surface,
-            snackbarHost = { if (!isPreview) SnackbarHost(snackbar) },
-            bottomBar = bottomBar
-        ) { insets ->
+        val homeContent: @Composable (PaddingValues) -> Unit = { insets ->
             val direction = LocalLayoutDirection.current
             val viewportPadding = PaddingValues(
                 start = insets.calculateStartPadding(direction),
@@ -614,6 +611,14 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                 }
             }
         }
+
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.surface,
+            snackbarHost = { if (!isPreview) SnackbarHost(snackbar) },
+            bottomBar = bottomBar
+        ) { insets ->
+            homeState.SaveableStateProvider(route.stateKey) { homeContent(insets) }
+        }
     }
 
     ModalNavigationDrawer(
@@ -649,7 +654,8 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                 else -> listOf(currentRoute)
             }
             homeRoutes.forEach { route ->
-                key(route) {
+                // Keep the current bar composed while the route-specific content changes.
+                key(route.takeIf { it != currentRoute }) {
                     val isPreview = route != currentRoute || showSettings || selected != null
                     val modifier = when {
                         isPreview -> Modifier.clearAndSetSemantics {}.blockPointerInput()
@@ -657,7 +663,7 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                         else -> Modifier
                     }
                     Box(Modifier.fillMaxSize().then(modifier)) {
-                        homeState.SaveableStateProvider(route.stateKey) { home(route, isPreview) }
+                        home(route, isPreview)
                     }
                 }
             }
