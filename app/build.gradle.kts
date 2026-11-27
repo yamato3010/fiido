@@ -14,6 +14,10 @@ require(releaseVersionCode in 1..2100000000) { "Invalid versionCode in release.p
 require(releaseVersionName.matches(Regex("[0-9]+\\.[0-9]+\\.[0-9]+"))) {
     "versionName must use major.minor.patch format"
 }
+val releaseRepository = providers.gradleProperty("releaseRepository").orElse("yamato3010/fiido").get()
+require(releaseRepository.matches(Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+"))) {
+    "releaseRepository must use owner/repository format"
+}
 val releaseKeystore = providers.environmentVariable("FIIDO_KEYSTORE_PATH").orNull
 
 android {
@@ -28,6 +32,7 @@ android {
         targetSdk = 37
         versionCode = releaseVersionCode
         versionName = releaseVersionName
+        buildConfigField("String", "RELEASE_REPOSITORY", "\"$releaseRepository\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -59,6 +64,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -75,8 +81,10 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.coil.compose)
     implementation(libs.jsoup)
+    implementation(libs.okhttp)
     coreLibraryDesugaring(libs.desugar.jdk.libs.nio)
     testImplementation(libs.junit)
+    testImplementation(libs.json)
     androidTestImplementation(platform(libs.androidx.compose.bom))
     androidTestImplementation(libs.androidx.compose.ui.test.junit4)
     androidTestImplementation(libs.androidx.espresso.core)

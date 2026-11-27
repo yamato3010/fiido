@@ -13,6 +13,10 @@ Android Studio の Gradle JDK も JDK 25 に設定してください。
 
 Debug APK: `app/build/outputs/apk/debug/app-debug.apk`
 
+## アプリの更新
+
+GitHub Releases の配布版は、起動時に新しいバージョンを自動確認します。「設定 → アプリの更新」から確認・ダウンロードし、Android の確認画面でインストールできます。Debug 版は対象外です。
+
 ## GitHub と CI/CD
 
 [初回接続、署名鍵、Secrets 登録、リリースの手順](docs/github-setup.md) を参照してください。

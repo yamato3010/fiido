@@ -45,7 +45,7 @@ jobs:
             echo "versionCode must be a positive Android version code." >&2
             exit 1
           fi
-          echo "APK_NAME=fiido-$version_name.apk" >> "$GITHUB_ENV"
+          echo "APK_NAME=fiido-$version_code.apk" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v5
         with:
           distribution: temurin

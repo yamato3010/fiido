@@ -138,6 +138,24 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
     val sources = library.sources.associateBy { it.url }
     val context = LocalContext.current
     val dueReminders = rememberDueReminders(library.reminders)
+    val appUpdates = rememberAppUpdateState()
+    LaunchedEffect(appUpdates) { appUpdates.check(automatic = true) }
+    if (appUpdates.showPrompt) {
+        AlertDialog(
+            onDismissRequest = { appUpdates.showPrompt = false },
+            title = { Text("fiidoの更新があります") },
+            text = { Text("バージョン ${appUpdates.update?.versionName} をインストールできます。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    appUpdates.showPrompt = false
+                    showSettings = true
+                }) { Text("更新画面を開く") }
+            },
+            dismissButton = {
+                TextButton(onClick = { appUpdates.showPrompt = false }) { Text("あとで") }
+            }
+        )
+    }
 
     fun commit(next: Library): Boolean {
         return try {
@@ -704,6 +722,7 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                     SettingsScreen(
                         snackbar = snackbar,
                         importing = importing,
+                        updateState = appUpdates,
                         error = importError,
                         onBack = ::closeSettings,
                         onImport = {

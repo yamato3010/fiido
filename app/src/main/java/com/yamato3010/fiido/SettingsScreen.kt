@@ -23,7 +23,8 @@ internal fun SettingsScreen(
     importing: Boolean,
     error: String?,
     onBack: () -> Unit,
-    onImport: () -> Unit
+    onImport: () -> Unit,
+    updateState: AppUpdateState = rememberAppUpdateState()
 ) {
     Scaffold(
         topBar = {
@@ -66,6 +67,8 @@ internal fun SettingsScreen(
                         style = MaterialTheme.typography.bodyMedium
                     )
                 }
+                Spacer(Modifier.height(24.dp))
+                AppUpdateSettings(updateState)
             }
         }
     }
