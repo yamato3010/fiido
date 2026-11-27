@@ -1,6 +1,7 @@
 package com.yamato3010.fiido
 
 import android.text.format.DateUtils
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -82,7 +83,7 @@ internal fun FeedStoryCard(
     ) {
         Column {
             Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                Modifier.fillMaxWidth().background(palette.surfaceContainerHigh).padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -97,7 +98,7 @@ internal fun FeedStoryCard(
                 if (single != null) FeedStoryTime(single.date)
             }
             for (story in stories) {
-                if (single == null) HorizontalDivider(color = palette.outlineVariant)
+                if (story !== stories.first()) HorizontalDivider(color = palette.outlineVariant)
                 val rowModifier = Modifier.fillMaxWidth()
                 val articleModifier = if (single == null) {
                     var coordinates by remember(story.id) { mutableStateOf<LayoutCoordinates?>(null) }
@@ -111,7 +112,7 @@ internal fun FeedStoryCard(
                 Column(articleModifier.padding(bottom = 10.dp)) {
                     story.images.firstOrNull()?.let { FeedStoryPreview(it) }
                     Row(
-                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp),
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 10.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {

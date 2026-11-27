@@ -13,6 +13,7 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.spring
@@ -378,6 +379,7 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                                 tab = destination
                             },
                             icon = { Icon(destination.icon, contentDescription = null) },
+                            colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primary, selectedIconColor = MaterialTheme.colorScheme.onPrimary),
                             label = { Text(destination.title) }
                         )
                         if (destination == Destination.Feed) {
@@ -390,6 +392,7 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                                     tab = Destination.Feed
                                 },
                                 icon = { Icon(FiidoIcons.Folder, contentDescription = null) },
+                                colors = NavigationBarItemDefaults.colors(indicatorColor = MaterialTheme.colorScheme.primary, selectedIconColor = MaterialTheme.colorScheme.onPrimary),
                                 label = { Text("すべて") }
                             )
                         }
@@ -902,26 +905,49 @@ internal fun TabHeading(
     eyebrow: String? = null,
     containerColor: Color = MaterialTheme.colorScheme.primaryContainer
 ) {
+    val ink = contentColorFor(containerColor)
     Surface(
         modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-        shape = RoundedCornerShape(36.dp, 36.dp, 36.dp, 14.dp),
-        color = containerColor
+        shape = RoundedCornerShape(12.dp, 38.dp, 12.dp, 38.dp),
+        color = containerColor,
+        contentColor = ink
     ) {
-        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Surface(shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surface) {
-                    Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-                        Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
-                    }
+        Row(
+            Modifier.padding(horizontal = 20.dp, vertical = 22.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                eyebrow?.let {
+                    Text(it, style = MaterialTheme.typography.labelLarge)
                 }
-                eyebrow?.let { Text(it, style = MaterialTheme.typography.labelLarge) }
+                Text(title, style = MaterialTheme.typography.displaySmall)
+                Text(subtitle, style = MaterialTheme.typography.bodyMedium)
             }
-            Text(title, style = MaterialTheme.typography.displaySmall)
-            Text(subtitle, style = MaterialTheme.typography.bodyMedium)
+            FeedStamp(icon, ink, containerColor)
         }
+    }
+}
+
+@Composable
+private fun FeedStamp(icon: ImageVector, ink: Color, paper: Color) {
+    val angle = remember(icon) { Animatable(-28f) }
+    val motion = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    LaunchedEffect(angle) { angle.animateTo(8f, motion) }
+    Box(
+        Modifier.size(76.dp).graphicsLayer { rotationZ = angle.value },
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(Modifier.fillMaxSize()) {
+            val radius = size.minDimension / 2
+            repeat(12) { petal ->
+                rotate(petal * 30f) {
+                    drawCircle(ink, radius * .31f, Offset(center.x, center.y - radius * .69f))
+                }
+            }
+            drawCircle(ink, radius * .81f)
+        }
+        Icon(icon, null, Modifier.size(32.dp), tint = paper)
     }
 }
 
@@ -960,25 +986,26 @@ private fun Welcome(
 
 @Composable
 private fun PaperIllustration(modifier: Modifier) {
+    val palette = MaterialTheme.colorScheme
     Canvas(modifier) {
         val d = size.width
-        drawCircle(Color(0xFFF5BB91), radius = d * .4f, center = Offset(d * .53f, d * .54f))
+        drawCircle(palette.tertiaryContainer, radius = d * .4f, center = Offset(d * .53f, d * .54f))
         rotate(16f, Offset(d * .52f, d * .51f)) {
-            drawRoundRect(Color(0xFF9A78EA), Offset(d * .28f, d * .27f),
+            drawRoundRect(palette.secondary, Offset(d * .28f, d * .27f),
                 Size(d * .53f, d * .61f), CornerRadius(d * .1f))
         }
         rotate(-13f, Offset(d * .44f, d * .43f)) {
-            drawRoundRect(Color(0xFF5842AA), Offset(d * .18f, d * .15f),
+            drawRoundRect(palette.primary, Offset(d * .18f, d * .15f),
                 Size(d * .55f, d * .61f), CornerRadius(d * .1f))
-            drawRoundRect(Color(0xFFE6DEFF), Offset(d * .29f, d * .29f),
+            drawRoundRect(palette.onPrimary, Offset(d * .29f, d * .29f),
                 Size(d * .32f, d * .16f), CornerRadius(d * .035f))
             repeat(2) { index ->
-                drawRoundRect(Color(0xFFE6DEFF), Offset(d * .29f, d * (.52f + .08f * index)),
+                drawRoundRect(palette.onPrimary, Offset(d * .29f, d * (.52f + .08f * index)),
                     Size(d * (.31f - .08f * index), d * .035f), CornerRadius(d * .018f))
             }
         }
-        drawCircle(Color(0xFFFFF3CE), d * .047f, Offset(d * .88f, d * .19f))
-        drawCircle(Color(0xFF5E42AC), d * .033f, Offset(d * .13f, d * .83f))
+        drawCircle(palette.tertiary, d * .047f, Offset(d * .88f, d * .19f))
+        drawCircle(palette.primary, d * .033f, Offset(d * .13f, d * .83f))
     }
 }
 
@@ -1059,13 +1086,19 @@ private fun StoryCard(story: Story, title: String?, open: (Rect?) -> Unit, toggl
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun BookmarkButton(saved: Boolean, onClick: () -> Unit) {
+    val tilt by animateFloatAsState(
+        targetValue = if (saved) -10f else 0f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "bookmark tilt"
+    )
     FilledTonalIconToggleButton(
         checked = saved,
         onCheckedChange = { onClick() },
         shapes = IconButtonDefaults.toggleableShapes()
     ) {
         Icon(if (saved) FiidoIcons.Bookmark else FiidoIcons.BookmarkBorder,
-            if (saved) "保存を解除" else "記事を保存")
+            if (saved) "保存を解除" else "記事を保存",
+            Modifier.graphicsLayer { rotationZ = tilt })
     }
 }
 
@@ -1083,7 +1116,7 @@ internal fun EmptyCard(icon: ImageVector, title: String, caption: String) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun Reader(story: Story, source: String?, back: () -> Unit, save: () -> Unit, share: (String) -> Unit) {
     val context = LocalContext.current
@@ -1192,6 +1225,13 @@ private fun Reader(story: Story, source: String?, back: () -> Unit, save: () -> 
                                         }
                                     }
                                 }) {
+                                    if (loading) {
+                                        LoadingIndicator(
+                                            modifier = Modifier.size(20.dp),
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                    }
                                     Text(if (loading) "全文を読み込み中…" else "全文を読み込む")
                                 }
                             }
@@ -1203,7 +1243,16 @@ private fun Reader(story: Story, source: String?, back: () -> Unit, save: () -> 
                     Spacer(Modifier.height(20.dp))
                     val body = fullText ?: story.body
                     if (body.isNotBlank() || story.images.isEmpty()) {
+                        val reveal = remember(fullText) { Animatable(if (fullText == null) 1f else 0f) }
+                        val revealSpec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+                        LaunchedEffect(reveal) {
+                            if (reveal.value < 1f) reveal.animateTo(1f, revealSpec)
+                        }
                         Text(body.ifBlank { "このフィードには記事本文が含まれていません。" },
+                            modifier = Modifier.graphicsLayer {
+                                alpha = reveal.value
+                                translationY = (1f - reveal.value) * 8.dp.toPx()
+                            },
                             fontFamily = font.family, fontSize = fontSize.sp, lineHeight = (fontSize * 1.65f).sp)
                     }
                     story.images.forEachIndexed { index, image ->
