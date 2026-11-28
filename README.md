@@ -26,5 +26,6 @@ JDK 25、Android SDK 37、Build Tools 36.0.0を用意し、リポジトリのル
 ```
 
 APKは `app/build/outputs/apk/debug/app-debug.apk` に生成されます。
+Debug版は「Fiido Debug」という別アプリになり、配布版と同時にインストールできます。保存データも配布版とは別に管理されます。
 
 テストとLintは `./gradlew :app:testDebugUnitTest :app:lintDebug` で実行できます。

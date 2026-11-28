@@ -19,6 +19,6 @@ class ExampleInstrumentedTest {
     fun useAppContext() {
         // Context of the app under test.
         val appContext = InstrumentationRegistry.getInstrumentation().targetContext
-        assertEquals("com.yamato3010.fiido", appContext.packageName)
+        assertEquals("com.yamato3010.fiido.debug", appContext.packageName)
     }
 }
