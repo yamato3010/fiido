@@ -31,7 +31,7 @@ internal fun SettingsScreen(
             TopAppBar(
                 title = { Text("設定") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) { Icon(FiidoIcons.ArrowBack, "戻る") }
+                    BackButton(onClick = onBack)
                 }
             )
         },

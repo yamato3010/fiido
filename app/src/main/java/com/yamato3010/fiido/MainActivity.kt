@@ -1245,7 +1245,7 @@ private fun Reader(story: Story, source: String?, back: () -> Unit, save: () -> 
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow
                     ),
                     title = { Text("リーダー") },
-                    navigationIcon = { IconButton(onClick = back) { Icon(FiidoIcons.ArrowBack, "戻る") } },
+                    navigationIcon = { BackButton(onClick = back) },
                     actions = {
                         IconButton(onClick = { showReaderSettings = true }) {
                             Icon(FiidoIcons.FormatSize, "リーダー表示設定")
