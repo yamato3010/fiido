@@ -6,11 +6,20 @@ import android.util.AtomicFile
 import android.util.Xml
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import org.json.JSONArray
 import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import java.io.File
-import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -24,11 +33,23 @@ internal data class Story(
 )
 internal data class FeedReminder(val id: String, val title: String, val dueAt: Long)
 
+internal data class FeedSync(
+    val url: String,
+    val etag: String? = null,
+    val lastModified: String? = null,
+    val checkedAt: Long = 0
+) {
+    fun isRecent(now: Long): Boolean = checkedAt > 0 && now >= checkedAt && now - checkedAt < 15 * 60_000L
+}
+
+internal data class FeedUpdate(val source: Source, val stories: List<Story>?, val sync: FeedSync)
+
 internal data class Library(
     val sources: List<Source> = emptyList(),
     val stories: List<Story> = emptyList(),
     val folders: List<String> = emptyList(),
-    val reminders: List<FeedReminder> = emptyList()
+    val reminders: List<FeedReminder> = emptyList(),
+    val feedSync: Map<String, FeedSync> = emptyMap()
 ) {
     fun withFolder(name: String?) =
         if (name == null || name in folders) this else copy(folders = folders + name)
@@ -54,13 +75,18 @@ internal val recommendations = listOf(
 
 internal class FeedStorage(context: Context) {
     private val file = AtomicFile(File(context.filesDir, "feeds.json"))
+    private val stateFile = AtomicFile(File(context.filesDir, "story-state.json"))
+    private val syncFile = AtomicFile(File(context.filesDir, "feed-sync.json"))
+    private var lastSaved: Library? = null
 
-    fun load(): Library = synchronized(lock) { readLibrary() }
+    fun load(): Library = synchronized(lock) { readLibrary().also { lastSaved = it } }
 
     private fun readLibrary(): Library = runCatching {
         val data = JSONObject(file.readFully().decodeToString())
         val sources = data.getJSONArray("sources")
         val stories = data.getJSONArray("stories")
+        val flags = readJson(stateFile)
+        val sync = readJson(syncFile) ?: data.optJSONObject("feedSync")
         val subscriptions = List(sources.length()) { i ->
             val row = sources.getJSONArray(i)
             val folder = if (row.isNull(2)) null else row.getString(2).trim().ifBlank { null }
@@ -80,16 +106,58 @@ internal class FeedStorage(context: Context) {
             List(stories.length()) { i ->
                 val row = stories.getJSONArray(i)
                 val images = row.optJSONArray(8)
+                val state = flags?.optJSONArray(row.getString(0))
                 Story(row.getString(0), row.getString(1), row.getString(2), row.getString(3),
-                    row.getString(4), row.getLong(5), row.getBoolean(6), row.getBoolean(7),
+                    row.getString(4), row.getLong(5), state?.optBoolean(0, row.getBoolean(6)) ?: row.getBoolean(6),
+                    state?.optBoolean(1, row.getBoolean(7)) ?: row.getBoolean(7),
                     images?.let { urls -> List(urls.length()) { urls.getString(it) } }.orEmpty())
             },
             (folderNames + subscriptions.mapNotNull { it.folder }).distinct(),
-            reminders
+            reminders,
+            sync?.let { metadata ->
+                metadata.keys().asSequence().mapNotNull { key ->
+                    runCatching {
+                        val row = metadata.getJSONObject(key)
+                        key to FeedSync(row.getString("url"), row.optString("etag").ifEmpty { null },
+                            row.optString("lastModified").ifEmpty { null }, row.optLong("checkedAt"))
+                    }.getOrNull()
+                }.toMap()
+            }.orEmpty()
         )
     }.getOrDefault(Library())
 
     fun save(library: Library) = synchronized(lock) {
+        val previous = lastSaved ?: readLibrary()
+        // Article bodies are large. Read/bookmark and freshness changes get small
+        // sidecar files. Existing feeds.json files need no migration step.
+        val contentChanged = previous.copy(stories = previous.stories.map { it.copy(read = false, saved = false) },
+            feedSync = emptyMap()) != library.copy(stories = library.stories.map { it.copy(read = false, saved = false) },
+            feedSync = emptyMap())
+        if (contentChanged || !file.baseFile.exists()) writeContent(library)
+        val previousFlags = previous.stories.associate { it.id to (it.read to it.saved) }
+        if (previousFlags != library.stories.associate { it.id to (it.read to it.saved) }) {
+            val flags = JSONObject()
+            library.stories.forEach { flags.put(it.id, JSONArray(listOf(it.read, it.saved))) }
+            writeJson(stateFile, flags)
+        }
+        if (previous.feedSync != library.feedSync) {
+            val sync = JSONObject()
+            library.feedSync.filterKeys { url -> library.sources.any { it.url == url } }.forEach { (url, state) ->
+                sync.put(url, JSONObject().put("url", state.url).put("etag", state.etag)
+                    .put("lastModified", state.lastModified).put("checkedAt", state.checkedAt))
+            }
+            // Validators are committed after content, so a failed content write can
+            // never cause a later 304 to hide articles that were not saved.
+            writeJson(syncFile, sync)
+        }
+        lastSaved = library
+    }
+
+    private fun readJson(file: AtomicFile): JSONObject? = runCatching {
+        JSONObject(file.readFully().decodeToString())
+    }.getOrNull()
+
+    private fun writeContent(library: Library) {
         val data = JSONObject()
             .put("folders", JSONArray(library.folders))
             .put("reminders", JSONArray(library.reminders.map { JSONArray(listOf(it.id, it.title, it.dueAt)) }))
@@ -98,6 +166,10 @@ internal class FeedStorage(context: Context) {
                 JSONArray(listOf(it.id, it.source, it.title, it.link, it.body, it.date, it.read, it.saved,
                     JSONArray(it.images)))
             }))
+        writeJson(file, data)
+    }
+
+    private fun writeJson(file: AtomicFile, data: JSONObject) {
         val stream = file.startWrite()
         try {
             stream.write(data.toString().encodeToByteArray())
@@ -125,10 +197,27 @@ internal object FeedClient {
     private const val MEDIA_NAMESPACE = "http://search.yahoo.com/mrss/"
     private val bodyFields = listOf("encoded", "content", "description", "summary")
 
-    suspend fun fetch(input: String, folder: String? = null): Pair<Source, List<Story>> = withContext(Dispatchers.IO) {
-        val address = input.trim().let { if ("://" in it) it else "https://$it" }
+    private val client = OkHttpClient.Builder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .callTimeout(25, TimeUnit.SECONDS)
+        .build()
+
+    suspend fun fetch(input: String, folder: String? = null): Pair<Source, List<Story>> {
+        val update = fetchUpdate(Source("", input, folder))
+        return update.source to checkNotNull(update.stories)
+    }
+
+    suspend fun fetchUpdate(source: Source, previous: FeedSync? = null): FeedUpdate = withContext(Dispatchers.IO) {
+        val address = (previous?.url ?: source.url).trim().let { if ("://" in it) it else "https://$it" }
         val page = URL(address)
-        val (resolved, content) = download(youtubeChannelFeed(page) ?: page)
+        var response = downloadHttp(youtubeChannelFeed(page) ?: page, validators = previous)
+        if (response.notModified) {
+            return@withContext FeedUpdate(source, null, response.sync(previous))
+        }
+        var content = decode(response)
         if (content.take(2048).contains(Regex("<(?:!doctype\\s+html|html)\\b", RegexOption.IGNORE_CASE))) {
             val href = Regex("<link\\b[^>]+>", RegexOption.IGNORE_CASE).findAll(content)
                 .map { it.value }.firstNotNullOfOrNull { tag ->
@@ -138,69 +227,105 @@ internal object FeedClient {
                             .find(tag)?.groupValues?.get(1)
                     else null
                 } ?: error("このページのRSSまたはAtomフィードが見つかりません")
-            val (feedUrl, xml) = download(URL(resolved, href.replace("&amp;", "&")))
-            parse(feedUrl, xml, folder)
-        } else {
-            parse(resolved, content, folder)
+            response = downloadHttp(URL(response.url, href.replace("&amp;", "&")))
+            content = decode(response)
         }
+        val (resolved, stories) = parse(response.url, content, source.folder)
+        FeedUpdate(resolved, stories, response.sync())
     }
 
-    private fun download(url: URL): Pair<URL, String> {
-        val response = downloadHttp(url)
+    private fun decode(response: HttpPage): String {
         val declared = response.charset
             ?: Regex("""<\?xml[^>]*encoding=["']([^"']+)""")
                 .find(String(response.bytes, 0, minOf(response.bytes.size, 180), Charsets.US_ASCII))?.groupValues?.get(1)
-        return response.url to response.bytes.toString(declared?.let { charset(it) } ?: Charsets.UTF_8)
+        return response.bytes.toString(declared?.let { charset(it) } ?: Charsets.UTF_8)
     }
 
-    internal fun downloadHttp(url: URL, htmlOnly: Boolean = false): HttpPage {
+    internal suspend fun downloadHttp(
+        url: URL, htmlOnly: Boolean = false, validators: FeedSync? = null
+    ): HttpPage {
         var current = url
         repeat(6) {
             require(current.protocol in setOf("http", "https")) { "HTTPまたはHTTPSのURLを入力してください" }
-            val connection = current.openConnection() as HttpURLConnection
-            connection.instanceFollowRedirects = false
-            connection.connectTimeout = 8_000
-            connection.readTimeout = 10_000
-            connection.setRequestProperty("User-Agent", "Fiido/1.0 (Android RSS reader)")
-            try {
-                val status = connection.responseCode
-                if (status in setOf(300, 301, 302, 303, 307, 308)) {
-                    val location = connection.getHeaderField("Location")?.takeIf { it.isNotBlank() }
-                        ?: error("リダイレクト先が見つかりません (HTTP $status)")
-                    val next = URL(current, location)
-                    check(current.protocol != "https" || next.protocol != "http") {
-                        "HTTPSからHTTPへのリダイレクトは読み込めません"
-                    }
-                    current = next
-                    return@repeat
+            val request = Request.Builder().url(current)
+                .header("User-Agent", "Fiido/1.0 (Android RSS reader)")
+            if (current.toString() == validators?.url) {
+                validators.etag?.let { request.header("If-None-Match", it) }
+                validators.lastModified?.let { request.header("If-Modified-Since", it) }
+            }
+            val page = execute(request.build(), htmlOnly)
+            if (page.location != null) {
+                val next = URL(current, page.location)
+                check(current.protocol != "https" || next.protocol != "http") {
+                    "HTTPSからHTTPへのリダイレクトは読み込めません"
                 }
-                check(status in 200..299) { "HTTP $status" }
-                if (htmlOnly && connection.contentType != null) {
-                    val mime = connection.contentType.substringBefore(';').trim().lowercase(Locale.ROOT)
-                    check(mime in setOf("text/html", "application/xhtml+xml")) { "HTMLページではありません" }
-                }
-                val bytes = connection.inputStream.use { input ->
-                    val output = java.io.ByteArrayOutputStream()
-                    val buffer = ByteArray(8192)
-                    var size = input.read(buffer)
-                    while (size > 0) {
-                        check(output.size() + size <= 8_000_000) { "フィードのサイズが大きすぎます" }
-                        output.write(buffer, 0, size)
-                        size = input.read(buffer)
-                    }
-                    output.toByteArray()
-                }
-                val declared = Regex("charset=([A-Za-z0-9_-]+)", RegexOption.IGNORE_CASE)
-                    .find(connection.contentType.orEmpty())?.groupValues?.get(1)
-                return HttpPage(connection.url, bytes, declared)
-            } finally {
-                connection.disconnect()
+                current = next
+            } else {
+                check(!page.notModified || current.toString() == validators?.url &&
+                    (validators.etag != null || validators.lastModified != null)) { "予期しないHTTP 304です" }
+                return page
             }
         }
         error("リダイレクトの回数が多すぎます")
     }
 
-    internal data class HttpPage(val url: URL, val bytes: ByteArray, val charset: String?)
+    private suspend fun execute(request: Request, htmlOnly: Boolean): HttpPage = suspendCancellableCoroutine { continuation ->
+        val call = client.newCall(request)
+        continuation.invokeOnCancellation { call.cancel() }
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) { continuation.resumeWithException(e) }
+            override fun onResponse(call: Call, response: Response) {
+                try {
+                    val page = response.use {
+                        val url = it.request.url.toUrl()
+                        if (it.code in setOf(300, 301, 302, 303, 307, 308)) {
+                            val location = it.header("Location")?.takeIf(String::isNotBlank)
+                                ?: error("リダイレクト先が見つかりません (HTTP ${it.code})")
+                            return@use HttpPage(url, location = location)
+                        }
+                        val cacheable = it.headers.values("Cache-Control").joinToString(",")
+                            .split(',').none { directive -> directive.trim().equals("no-store", true) }
+                        if (it.code == 304) return@use HttpPage(url, notModified = true,
+                            etag = it.header("ETag"), lastModified = it.header("Last-Modified"), cacheable = cacheable)
+                        check(it.isSuccessful) { "HTTP ${it.code}" }
+                        val body = checkNotNull(it.body)
+                        val type = body.contentType()
+                        if (htmlOnly && type != null) {
+                            check("${type.type}/${type.subtype}" in setOf("text/html", "application/xhtml+xml")) {
+                                "HTMLページではありません"
+                            }
+                        }
+                        val bytes = body.byteStream().use { input ->
+                            val output = java.io.ByteArrayOutputStream()
+                            val buffer = ByteArray(8192)
+                            while (true) {
+                                val size = input.read(buffer)
+                                if (size < 0) break
+                                check(output.size() + size <= 8_000_000) { "フィードのサイズが大きすぎます" }
+                                output.write(buffer, 0, size)
+                            }
+                            output.toByteArray()
+                        }
+                        HttpPage(url, bytes, type?.charset()?.name(), etag = it.header("ETag"),
+                            lastModified = it.header("Last-Modified"), cacheable = cacheable)
+                    }
+                    continuation.resume(page)
+                } catch (error: Exception) {
+                    continuation.resumeWithException(error)
+                }
+            }
+        })
+    }
+
+    internal data class HttpPage(
+        val url: URL, val bytes: ByteArray = byteArrayOf(), val charset: String? = null,
+        val notModified: Boolean = false, val etag: String? = null, val lastModified: String? = null,
+        val cacheable: Boolean = true, val location: String? = null
+    ) {
+        fun sync(previous: FeedSync? = null) = FeedSync(url.toString(),
+            if (cacheable) etag ?: previous?.etag else null,
+            if (cacheable) lastModified ?: previous?.lastModified else null, System.currentTimeMillis())
+    }
 
     internal fun parse(url: URL, xml: String, folder: String?): Pair<Source, List<Story>> {
         val parser = Xml.newPullParser()

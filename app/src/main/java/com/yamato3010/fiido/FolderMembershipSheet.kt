@@ -23,7 +23,7 @@ internal fun FolderMembershipSheet(
     folder: String,
     sources: List<Source>,
     onDismiss: () -> Unit,
-    onSave: (Set<String>) -> Boolean,
+    onSave: suspend (Set<String>) -> Boolean,
     onRename: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -32,6 +32,7 @@ internal fun FolderMembershipSheet(
     val changed = checkedUrls.toSet() != initial.toSet()
     var optionsOpen by remember { mutableStateOf(false) }
     var closing by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val sheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
@@ -71,7 +72,7 @@ internal fun FolderMembershipSheet(
                             maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                     Box {
-                        FilledTonalIconButton(onClick = { optionsOpen = true }, enabled = !closing) {
+                        FilledTonalIconButton(onClick = { optionsOpen = true }, enabled = !closing && !saving) {
                             Icon(FiidoIcons.More, "フォルダの操作")
                         }
                         DropdownMenu(expanded = optionsOpen, onDismissRequest = { optionsOpen = false }) {
@@ -112,7 +113,7 @@ internal fun FolderMembershipSheet(
                                 source = source,
                                 previousFolder = source.folder?.takeIf { it != folder },
                                 checked = checked,
-                                enabled = !closing,
+                                enabled = !closing && !saving,
                                 onCheckedChange = { selected ->
                                     checkedUrls = if (selected) checkedUrls + source.url else checkedUrls - source.url
                                 }
@@ -126,11 +127,17 @@ internal fun FolderMembershipSheet(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(onClick = { closeThen(onDismiss) }, enabled = !closing) { Text("キャンセル") }
+                    TextButton(onClick = { closeThen(onDismiss) }, enabled = !closing && !saving) { Text("キャンセル") }
                     Button(
-                        onClick = { if (onSave(checkedUrls.toSet())) closeThen(onDismiss) },
+                        onClick = {
+                            saving = true
+                            scope.launch {
+                                try { if (onSave(checkedUrls.toSet())) closeThen(onDismiss) }
+                                finally { saving = false }
+                            }
+                        },
                         modifier = Modifier.weight(1f).heightIn(min = 48.dp),
-                        enabled = !closing
+                        enabled = !closing && !saving
                     ) {
                         Icon(FiidoIcons.Check, null, Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))

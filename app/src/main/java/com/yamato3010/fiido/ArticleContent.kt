@@ -1,6 +1,8 @@
 package com.yamato3010.fiido
 
 import android.text.Html
+import android.content.Context
+import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.jsoup.Jsoup
@@ -8,13 +10,16 @@ import org.jsoup.nodes.Document
 import org.jsoup.safety.Safelist
 import java.net.URL
 
-internal suspend fun fetchArticleText(link: String): String? = withContext(Dispatchers.IO) {
+internal suspend fun fetchArticleText(context: Context, link: String): String? = withContext(Dispatchers.IO) {
+    val cache = ArticleTextCache(File(context.cacheDir, "article-text"))
+    cache.get(link)?.let { return@withContext it }
     val page = FeedClient.downloadHttp(URL(link), htmlOnly = true)
     val document = page.bytes.inputStream().use {
         Jsoup.parse(it, page.charset, page.url.toString())
     }
     val html = articleBodyHtml(document) ?: return@withContext null
     Html.fromHtml(html, Html.FROM_HTML_MODE_LEGACY).toString().trim().takeIf(String::isNotEmpty)
+        ?.also { if (page.cacheable) cache.put(link, it) }
 }
 
 internal fun articleBodyHtml(document: Document): String? {

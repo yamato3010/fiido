@@ -14,6 +14,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
@@ -58,11 +59,13 @@ internal fun ReminderCard(reminder: FeedReminder, onComplete: () -> Unit) {
 internal fun RemindersDialog(
     reminders: List<FeedReminder>,
     onDismiss: () -> Unit,
-    onAdd: (FeedReminder) -> Boolean,
+    onAdd: suspend (FeedReminder) -> Boolean,
     onRemove: (FeedReminder) -> Unit
 ) {
     var title by rememberSaveable { mutableStateOf("") }
     var minutes by rememberSaveable { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("リマインダー") },
@@ -97,10 +100,15 @@ internal fun RemindersDialog(
         },
         confirmButton = {
             Button(
-                enabled = title.isNotBlank(),
+                enabled = title.isNotBlank() && !saving,
                 onClick = {
                     val dueAt = System.currentTimeMillis() + minutes * 60_000L
-                    if (onAdd(FeedReminder(UUID.randomUUID().toString(), title.trim(), dueAt))) title = ""
+                    val reminder = FeedReminder(UUID.randomUUID().toString(), title.trim(), dueAt)
+                    saving = true
+                    scope.launch {
+                        try { if (onAdd(reminder)) title = "" }
+                        finally { saving = false }
+                    }
                 }
             ) { Text("追加") }
         },

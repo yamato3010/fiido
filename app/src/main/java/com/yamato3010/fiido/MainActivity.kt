@@ -71,6 +71,11 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
@@ -111,7 +116,10 @@ private data class HomeRoute(val tab: Destination, val filter: String) {
 @Composable
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
-    var library by remember { mutableStateOf(storage.load()) }
+    var library by remember(storage) { mutableStateOf(Library()) }
+    var loaded by remember(storage) { mutableStateOf(false) }
+    var persistedLibrary by remember(storage) { mutableStateOf<Library?>(null) }
+    val saveMutex = remember(storage) { Mutex() }
     var tab by rememberSaveable { mutableStateOf(Destination.Feed) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     var filter by rememberSaveable { mutableStateOf("all") }
@@ -158,27 +166,38 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
         )
     }
 
-    fun commit(next: Library): Boolean {
-        return try {
-            storage.save(next)
-            library = next
-            FeedWidgetProvider.refresh(context)
-            true
-        } catch (_: java.io.IOException) {
-            scope.launch { snackbar.showSnackbar("端末への保存に失敗しました") }
-            false
+    suspend fun commit(transform: (Library) -> Library): Boolean = saveMutex.withLock {
+        val next = transform(library)
+        if (next == persistedLibrary) return@withLock true
+        val widgetChanged = next.sources != persistedLibrary?.sources || next.stories != persistedLibrary?.stories
+        // Finish an accepted atomic write even if the screen is disposed during IO.
+        withContext(NonCancellable) {
+            try {
+                withContext(Dispatchers.IO) { storage.save(next) }
+                library = next
+                persistedLibrary = next
+                if (widgetChanged) FeedWidgetProvider.refresh(context)
+                true
+            } catch (_: java.io.IOException) {
+                scope.launch { snackbar.showSnackbar("端末への保存に失敗しました") }
+                false
+            }
         }
     }
 
     fun updateStory(id: String, transform: (Story) -> Story) {
-        commit(library.copy(stories = library.stories.map { if (it.id == id) transform(it) else it }))
+        scope.launch {
+            commit { current ->
+                current.copy(stories = current.stories.map { if (it.id == id) transform(it) else it })
+            }
+        }
     }
 
-    fun merge(updates: List<Story>): List<Story> {
-        val old = library.stories.associateBy { it.id }
+    fun merge(current: Library, updates: List<Story>): List<Story> {
+        val old = current.stories.associateBy { it.id }
         return (updates.map { story ->
             old[story.id]?.let { story.copy(read = it.read, saved = it.saved) } ?: story
-        } + library.stories).distinctBy { it.id }.sortedByDescending { it.date }
+        } + current.stories).distinctBy { it.id }.sortedByDescending { it.date }
             .groupBy { it.source }.values.flatMap { stories ->
                 (stories.filter { it.saved } + stories.take(150)).distinctBy { it.id }
             }.sortedByDescending { it.date }
@@ -199,10 +218,16 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
         addError = null
         scope.launch {
             try {
-                val (source, stories) = FeedClient.fetch(url, folder)
+                val update = FeedClient.fetchUpdate(Source("", url, folder))
+                val source = update.source
+                val stories = update.stories.orEmpty()
                 if (library.sources.any { it.url == source.url }) {
                     addError = "このフィードは購読済みです"
-                } else if (commit(library.withFolder(folder).copy(sources = library.sources + source, stories = merge(stories)))) {
+                } else if (commit { current ->
+                    if (current.sources.any { it.url == source.url }) current else
+                        current.withFolder(folder).copy(sources = current.sources + source,
+                            stories = merge(current, stories), feedSync = current.feedSync + (source.url to update.sync))
+                }) {
                     showAdd = false
                     sourceParentFolder = null
                     filter = "all"
@@ -223,7 +248,7 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
         }
     }
 
-    fun refresh(imported: List<Source>? = null) {
+    fun refresh(imported: List<Source>? = null, automatic: Boolean = false) {
         val previous = refreshJob
         if (imported == null && previous != null) return
         val snapshot = imported ?: library.sources
@@ -231,31 +256,46 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
         refreshJob = scope.launch {
             try {
                 previous?.join()
-                val results = coroutineScope {
-                    snapshot.chunked(4).flatMap { group ->
-                        group.map { source ->
-                            async {
+                val now = System.currentTimeMillis()
+                val states = library.feedSync
+                val pending = snapshot.filter { !automatic || states[it.url]?.isRecent(now) != true }
+                val permits = Semaphore(4)
+                val failures = coroutineScope {
+                    pending.map { source ->
+                        async {
+                            permits.withPermit {
                                 try {
-                                    source to FeedClient.fetch(source.url).second
+                                    val update = FeedClient.fetchUpdate(source, states[source.url])
+                                    val received = update.stories?.map {
+                                        it.copy(id = source.url + it.id.removePrefix(it.source), source = source.url)
+                                    }
+                                    // Apply completed feeds immediately; build from the latest state so
+                                    // concurrent read/bookmark/folder edits are never overwritten.
+                                    saveMutex.withLock {
+                                        val current = library
+                                        if (current.sources.any { it.url == source.url }) {
+                                            library = current.copy(
+                                                stories = received?.let { merge(current, it) } ?: current.stories,
+                                                feedSync = current.feedSync + (source.url to update.sync)
+                                            )
+                                        }
+                                    }
+                                    null
                                 } catch (error: CancellationException) {
                                     throw error
                                 } catch (_: Exception) {
-                                    source to null
+                                    source.url
                                 }
                             }
-                        }.awaitAll()
-                    }
+                        }
+                    }.awaitAll().filterNotNull()
                 }
-                val active = results.filter { (source, _) -> library.sources.any { it.url == source.url } }
-                val stories = active.flatMap { (source, received) ->
-                    received.orEmpty().map {
-                        it.copy(id = source.url + it.id.removePrefix(it.source), source = source.url)
-                    }
-                }
-                if (stories.isNotEmpty()) commit(library.copy(stories = merge(stories)))
-                val failures = active.count { it.second == null }
-                if (failures > 0) launch { snackbar.showSnackbar("${failures}件のフィードを更新できませんでした") }
+                val count = failures.count { url -> library.sources.any { it.url == url } }
+                if (count > 0) launch { snackbar.showSnackbar("${count}件のフィードを更新できませんでした") }
             } finally {
+                // Show each completed feed immediately, but persist the accumulated
+                // results together rather than rewriting all bodies per response.
+                withContext(NonCancellable) { commit { it } }
                 if (refreshJob == coroutineContext[Job]) refreshJob = null
             }
         }
@@ -276,11 +316,12 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                     if (import.sources.isEmpty()) {
                         importError = "OPMLに有効な購読先がありません"
                     } else {
-                        val next = library.copy(
-                            sources = library.sources + newSources,
-                            folders = (library.folders + newSources.mapNotNull { it.folder }).distinct()
-                        )
-                        if (newSources.isEmpty() || commit(next)) {
+                        if (newSources.isEmpty() || commit { current ->
+                            current.copy(
+                                sources = (current.sources + newSources).distinctBy { it.url },
+                                folders = (current.folders + newSources.mapNotNull { it.folder }).distinct()
+                            )
+                        }) {
                             val message = buildString {
                                 append("${newSources.size}件のフィードをインポートしました")
                                 if (duplicates > 0) append("（重複${duplicates}件をスキップ）")
@@ -303,7 +344,16 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
         }
     }
 
-    LaunchedEffect(Unit) { refresh() }
+    LaunchedEffect(storage) {
+        library = withContext(Dispatchers.IO) { storage.load() }
+        persistedLibrary = library
+        loaded = true
+        refresh(automatic = true)
+    }
+    if (!loaded) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { LoadingIndicator() }
+        return
+    }
     fun closeSettings() {
         showSettings = false
         importError = null
@@ -595,7 +645,7 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                                         if (screenFilter == "all") {
                                             items(dueReminders, key = { "reminder:${it.id}" }) { reminder ->
                                                 ReminderCard(reminder) {
-                                                    commit(library.copy(reminders = library.reminders - reminder))
+                                                    scope.launch { commit { it.copy(reminders = it.reminders - reminder) } }
                                                 }
                                             }
                                         }
@@ -751,8 +801,8 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
         RemindersDialog(
             reminders = library.reminders,
             onDismiss = { showReminders = false },
-            onAdd = { commit(library.copy(reminders = library.reminders + it)) },
-            onRemove = { commit(library.copy(reminders = library.reminders - it)) }
+            onAdd = { reminder -> commit { it.copy(reminders = it.reminders + reminder) } },
+            onRemove = { reminder -> scope.launch { commit { it.copy(reminders = it.reminders - reminder) } } }
         )
     }
     if (showAdd) {
@@ -767,14 +817,15 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                 sources = library.sources,
                 onDismiss = { editingMembership = null },
                 onSave = { selectedUrls ->
-                    val next = library.copy(sources = library.sources.map { source ->
-                        when {
-                            source.url in selectedUrls -> source.copy(folder = membershipFolder)
-                            source.folder == membershipFolder -> source.copy(folder = null)
-                            else -> source
-                        }
-                    })
-                    commit(next)
+                    commit { current ->
+                        current.copy(sources = current.sources.map { source ->
+                            when {
+                                source.url in selectedUrls -> source.copy(folder = membershipFolder)
+                                source.folder == membershipFolder -> source.copy(folder = null)
+                                else -> source
+                            }
+                        })
+                    }
                 },
                 onRename = {
                     editingMembership = null
@@ -794,15 +845,17 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                 text = { Text("「${sourceToUnsubscribe.title}」の購読を解除しますか？") },
                 confirmButton = {
                     TextButton(onClick = {
-                        val next = library.copy(
-                            sources = library.sources.filterNot { it.url == sourceToUnsubscribe.url },
-                            stories = library.stories.filter { it.source != sourceToUnsubscribe.url || it.saved }
-                        )
-                        if (commit(next)) {
-                            unsubscribingSource = null
-                            filter = sourceParentFolder?.let { "folder:$it" } ?: "overview"
-                            sourceParentFolder = null
-                            if (filter == "overview") returnToOverview = false
+                        scope.launch {
+                            if (commit { current -> current.copy(
+                                sources = current.sources.filterNot { it.url == sourceToUnsubscribe.url },
+                                stories = current.stories.filter { it.source != sourceToUnsubscribe.url || it.saved },
+                                feedSync = current.feedSync - sourceToUnsubscribe.url
+                            ) }) {
+                                unsubscribingSource = null
+                                filter = sourceParentFolder?.let { "folder:$it" } ?: "overview"
+                                sourceParentFolder = null
+                                if (filter == "overview") returnToOverview = false
+                            }
                         }
                     }) { Text("購読を解除") }
                 },
@@ -824,11 +877,14 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                 },
                 confirmButton = {
                     TextButton(enabled = newName.isNotBlank() && !duplicate, onClick = {
-                        val next = if (previous == null) library.withFolder(newName)
-                        else library.renameFolder(previous, newName)
-                        if (commit(next)) {
-                            if (previous != null && filter == "folder:$previous") filter = "folder:$newName"
-                            showFolderEditor = false
+                        scope.launch {
+                            if (commit { current ->
+                                if (previous == null) current.withFolder(newName)
+                                else current.renameFolder(previous, newName)
+                            }) {
+                                if (previous != null && filter == "folder:$previous") filter = "folder:$newName"
+                                showFolderEditor = false
+                            }
                         }
                     }) { Text(if (previous == null) "作成" else "保存") }
                 },
@@ -843,12 +899,14 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                 text = { Text("「$name」にある購読は未分類に移動します。") },
                 confirmButton = {
                     TextButton(onClick = {
-                        if (commit(library.deleteFolder(name))) {
-                            if (filter == "folder:$name") {
-                                filter = "overview"
-                                returnToOverview = false
+                        scope.launch {
+                            if (commit { it.deleteFolder(name) }) {
+                                if (filter == "folder:$name") {
+                                    filter = "overview"
+                                    returnToOverview = false
+                                }
+                                deletingFolder = null
                             }
-                            deletingFolder = null
                         }
                     }) { Text("削除") }
                 },
@@ -1159,7 +1217,7 @@ private fun Reader(story: Story, source: String?, back: () -> Unit, save: () -> 
             it.name == readerPreferences.getString("background", null)
         } ?: ReaderBackground.Standard)
     }
-    var fullText by remember { mutableStateOf<String?>(null) }
+    var fullText by remember(story.id) { mutableStateOf<String?>(null) }
     var loading by remember { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -1229,7 +1287,7 @@ private fun Reader(story: Story, source: String?, back: () -> Unit, save: () -> 
                                     scope.launch {
                                         try {
                                             val text = try {
-                                                fetchArticleText(story.link)
+                                                fetchArticleText(context, story.link)
                                             } catch (cancelled: CancellationException) {
                                                 throw cancelled
                                             } catch (_: Exception) {

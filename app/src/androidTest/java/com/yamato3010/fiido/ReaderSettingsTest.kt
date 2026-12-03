@@ -7,6 +7,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -53,6 +54,10 @@ class ReaderSettingsTest {
                 )
             ))
             compose.setContent { FiidoTheme { Fiido(storage) {} } }
+            // Library files are loaded off the UI thread; wait for the first article.
+            compose.waitUntil(15_000) {
+                compose.onAllNodesWithText("First article").fetchSemanticsNodes().size == 1
+            }
             compose.onNodeWithText("First article").performClick()
             compose.onNodeWithContentDescription("リーダー表示設定").performClick()
             compose.onNodeWithContentDescription("文字サイズ")
