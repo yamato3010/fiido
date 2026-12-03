@@ -806,7 +806,7 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
         )
     }
     if (showAdd) {
-        AddDialog(library.folders, adding, addError, { if (!adding) showAdd = false }, ::subscribe)
+        AddDialog(library.folders, adding, addError, { addError = null }, { if (!adding) showAdd = false }, ::subscribe)
     }
     val membershipFolder = editingMembership
     val sourceToUnsubscribe = unsubscribingSource?.let(sources::get)
@@ -1370,14 +1370,20 @@ private fun Reader(story: Story, source: String?, back: () -> Unit, save: () -> 
 
 @Composable
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
-private fun AddDialog(
+internal fun AddDialog(
     folders: List<String>,
     adding: Boolean,
     error: String?,
+    clearError: () -> Unit,
     dismiss: () -> Unit,
     add: (String, String?) -> Unit
 ) {
     var url by rememberSaveable { mutableStateOf("") }
+    var googleNews by rememberSaveable { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var edition by rememberSaveable { mutableStateOf(GoogleNewsEdition.Japan) }
+    val context = LocalContext.current
+    var browserError by remember { mutableStateOf<String?>(null) }
     var folder by rememberSaveable { mutableStateOf<String?>(null) }
     var folderMenuOpen by remember { mutableStateOf(false) }
     AlertDialog(
@@ -1385,11 +1391,54 @@ private fun AddDialog(
         title = { Text("フィードを追加") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                OutlinedTextField(url, { url = it }, label = { Text("サイト・フィード・YouTube") },
-                    placeholder = { Text("https://example.com/feed") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-                    enabled = !adding, singleLine = true, isError = error != null,
-                    supportingText = { Text(error ?: "YouTubeはチャンネルのURLを入力") })
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(false to "URL", true to "Googleニュース").forEach { (news, label) ->
+                        FilterChip(
+                            selected = googleNews == news,
+                            onClick = { googleNews = news; clearError() },
+                            enabled = !adding,
+                            label = { Text(label) }
+                        )
+                    }
+                }
+                if (googleNews) {
+                    Text("キーワードに一致するニュースをRSSで購読できます。", style = MaterialTheme.typography.bodyMedium)
+                    OutlinedTextField(
+                        value = query,
+                        onValueChange = { query = it; clearError() },
+                        modifier = Modifier.fillMaxWidth(),
+                        label = { Text("検索キーワード") },
+                        placeholder = { Text("例：Android、宇宙開発") },
+                        enabled = !adding, singleLine = true, isError = error != null,
+                        supportingText = { Text(error ?: "検索キーワードはGoogleに送信されます") }
+                    )
+                    SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                        GoogleNewsEdition.entries.forEachIndexed { index, option ->
+                            SegmentedButton(
+                                selected = edition == option,
+                                onClick = { edition = option; clearError() },
+                                enabled = !adding,
+                                shape = SegmentedButtonDefaults.itemShape(index, GoogleNewsEdition.entries.size)
+                            ) { Text(option.label) }
+                        }
+                    }
+                } else {
+                    OutlinedTextField(url, { url = it; clearError() }, label = { Text("サイト・フィード・YouTube") },
+                        modifier = Modifier.fillMaxWidth(),
+                        placeholder = { Text("https://example.com/feed") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
+                        enabled = !adding, singleLine = true, isError = error != null,
+                        supportingText = { Text(error ?: "YouTubeはチャンネルのURLを入力。GoogleアラートのRSS URLも登録できます。") })
+                    TextButton(onClick = {
+                        try {
+                            openArticleBrowser(context, Uri.parse("https://www.google.com/alerts?hl=ja"))
+                        } catch (_: ActivityNotFoundException) {
+                            browserError = "ブラウザを開けませんでした"
+                        }
+                    }, enabled = !adding) { Text("Googleアラートを開く") }
+                    Text("アラートの配信先でRSSフィードを選び、発行されたURLを貼り付けてください。", style = MaterialTheme.typography.bodySmall)
+                    browserError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                }
                 Text(
                     "購読先：${folder ?: "未分類"}",
                     style = MaterialTheme.typography.bodyMedium,
@@ -1402,8 +1451,8 @@ private fun AddDialog(
             SplitButtonLayout(
                 leadingButton = {
                     SplitButtonDefaults.LeadingButton(
-                        onClick = { add(url, folder) },
-                        enabled = !adding && url.isNotBlank()
+                        onClick = { add(if (googleNews) googleNewsFeedUrl(query, edition) else url, folder) },
+                        enabled = !adding && (if (googleNews) query.isNotBlank() else url.isNotBlank())
                     ) {
                         Text("購読する")
                     }
