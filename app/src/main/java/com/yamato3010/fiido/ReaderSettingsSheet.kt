@@ -11,6 +11,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -41,6 +43,7 @@ internal fun ReaderSettingsSheet(
     onDismiss: () -> Unit
 ) {
     val colors = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
     val sheetState = rememberBottomSheetState(
         initialValue = SheetValue.Hidden,
         enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded)
@@ -48,6 +51,7 @@ internal fun ReaderSettingsSheet(
     val scope = rememberCoroutineScope()
     val sizeSlider = rememberSliderState(value = fontSize.toFloat(), steps = 15, trackRange = 14f..30f)
     sizeSlider.value = fontSize.toFloat()
+    var lastSize by remember(fontSize) { mutableIntStateOf(fontSize) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -105,7 +109,10 @@ internal fun ReaderSettingsSheet(
                                 ) {
                                     Column(
                                         Modifier.selectable(selected, role = Role.RadioButton,
-                                            onClick = { onBackgroundChange(option) })
+                                            onClick = {
+                                                if (!selected) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                                onBackgroundChange(option)
+                                            })
                                             .padding(12.dp),
                                         verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
@@ -135,7 +142,14 @@ internal fun ReaderSettingsSheet(
                     }
                     Slider(
                         state = sizeSlider,
-                        onValueChange = { onFontSizeChange(it.roundToInt()) },
+                        onValueChange = {
+                            val size = it.roundToInt()
+                            if (size != lastSize) {
+                                lastSize = size
+                                haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+                                onFontSizeChange(size)
+                            }
+                        },
                         modifier = Modifier.fillMaxWidth().semantics { contentDescription = "文字サイズ" }
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
@@ -162,7 +176,10 @@ internal fun ReaderSettingsSheet(
                         Surface(shape = RoundedCornerShape(corner), color = background) {
                             Row(
                                 Modifier.fillMaxWidth().selectable(selected, role = Role.RadioButton,
-                                    onClick = { onFontChange(option) }).heightIn(min = 64.dp)
+                                    onClick = {
+                                        if (!selected) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                        onFontChange(option)
+                                    }).heightIn(min = 64.dp)
                                     .padding(horizontal = 16.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(14.dp)

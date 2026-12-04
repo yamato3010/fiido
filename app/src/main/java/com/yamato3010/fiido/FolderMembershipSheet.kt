@@ -10,6 +10,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -159,6 +160,7 @@ private fun MembershipRow(
 ) {
     val colors = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
+    val haptic = LocalHapticFeedback.current
     val background by animateColorAsState(
         if (checked) colors.primaryContainer else colors.surface,
         animationSpec = motion.fastEffectsSpec(),
@@ -172,7 +174,10 @@ private fun MembershipRow(
     Surface(shape = RoundedCornerShape(corner), color = background) {
         Row(
             Modifier.fillMaxWidth()
-                .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = onCheckedChange)
+                .toggleable(value = checked, enabled = enabled, role = Role.Checkbox, onValueChange = {
+                    haptic.toggleFeedback(it)
+                    onCheckedChange(it)
+                })
                 .heightIn(min = 56.dp).padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

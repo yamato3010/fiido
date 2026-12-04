@@ -8,6 +8,8 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -91,6 +93,7 @@ internal fun SettingsScreen(
 private fun ThemeSettingsCard() {
     val preferences = LocalThemePreferences.current
     val colors = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("見た目", Modifier.padding(horizontal = 16.dp), style = MaterialTheme.typography.titleMedium)
         Surface(shape = MaterialTheme.shapes.large, color = colors.surfaceContainerLow) {
@@ -103,7 +106,10 @@ private fun ThemeSettingsCard() {
                     ThemeMode.entries.forEachIndexed { index, mode ->
                         SegmentedButton(
                             selected = preferences.mode == mode,
-                            onClick = { preferences.updateMode(mode) },
+                            onClick = {
+                                if (preferences.mode != mode) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                preferences.updateMode(mode)
+                            },
                             shape = SegmentedButtonDefaults.itemShape(index, ThemeMode.entries.size)
                         ) { Text(mode.title, style = MaterialTheme.typography.labelMedium) }
                     }
@@ -112,7 +118,10 @@ private fun ThemeSettingsCard() {
                     Modifier.fillMaxWidth().testTag("dynamic_color_switch")
                         .toggleable(value = preferences.dynamicColor,
                             enabled = preferences.supportsDynamicColor, role = Role.Switch,
-                            onValueChange = preferences::updateDynamicColor)
+                            onValueChange = {
+                                haptic.toggleFeedback(it)
+                                preferences.updateDynamicColor(it)
+                            })
                         .padding(vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)

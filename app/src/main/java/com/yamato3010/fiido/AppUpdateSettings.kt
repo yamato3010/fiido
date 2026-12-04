@@ -8,6 +8,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
@@ -100,6 +101,7 @@ internal fun rememberAppUpdateState(): AppUpdateState {
 
 @Composable
 internal fun AppUpdateSettings(state: AppUpdateState) {
+    val haptic = LocalHapticFeedback.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -114,7 +116,10 @@ internal fun AppUpdateSettings(state: AppUpdateState) {
                     Row(
                         Modifier.fillMaxWidth()
                             .toggleable(value = state.preferences.automaticChecks, role = Role.Switch,
-                                onValueChange = state.preferences::updateAutomaticChecks)
+                                onValueChange = {
+                                    haptic.toggleFeedback(it)
+                                    state.preferences.updateAutomaticChecks(it)
+                                })
                             .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)

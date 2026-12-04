@@ -36,6 +36,8 @@ import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
@@ -147,6 +149,7 @@ internal fun Fiido(storage: FeedStorage, onShowIntroduction: () -> Unit = {}, sh
     val homeState = rememberSaveableStateHolder()
     val sources = library.sources.associateBy { it.url }
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val dueReminders = rememberDueReminders(library.reminders)
     val appUpdates = rememberAppUpdateState()
     LaunchedEffect(appUpdates) { appUpdates.check(automatic = true) }
@@ -444,6 +447,9 @@ internal fun Fiido(storage: FeedStorage, onShowIntroduction: () -> Unit = {}, sh
                         NavigationBarItem(
                             selected = screenTab == destination && !showingOverview,
                             onClick = {
+                                if (screenTab != destination || showingOverview) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                }
                                 returnToOverview = false
                                 sourceParentFolder = null
                                 if (destination == Destination.Feed) filter = "all"
@@ -457,6 +463,7 @@ internal fun Fiido(storage: FeedStorage, onShowIntroduction: () -> Unit = {}, sh
                             NavigationBarItem(
                                 selected = showingOverview,
                                 onClick = {
+                                    if (!showingOverview) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
                                     returnToOverview = false
                                     sourceParentFolder = null
                                     filter = "overview"
@@ -559,6 +566,9 @@ internal fun Fiido(storage: FeedStorage, onShowIntroduction: () -> Unit = {}, sh
                         }
                         val pullState = rememberPullToRefreshState()
                         val isFeedRefreshing = refreshing && screenTab == Destination.Feed
+                        PullRefreshHaptics(pullState,
+                            enabled = screenTab == Destination.Feed && library.sources.isNotEmpty(),
+                            refreshing = isFeedRefreshing)
                         PullToRefreshBox(
                             isRefreshing = isFeedRefreshing,
                             onRefresh = { refresh() },
@@ -1167,6 +1177,7 @@ private fun StoryCard(story: Story, title: String?, open: (Rect?) -> Unit, toggl
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun BookmarkButton(saved: Boolean, onClick: () -> Unit) {
+    val haptic = LocalHapticFeedback.current
     val tilt by animateFloatAsState(
         targetValue = if (saved) -10f else 0f,
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
@@ -1174,7 +1185,10 @@ internal fun BookmarkButton(saved: Boolean, onClick: () -> Unit) {
     )
     FilledTonalIconToggleButton(
         checked = saved,
-        onCheckedChange = { onClick() },
+        onCheckedChange = { checked ->
+            haptic.toggleFeedback(checked)
+            onClick()
+        },
         shapes = IconButtonDefaults.toggleableShapes()
     ) {
         Icon(if (saved) FiidoIcons.Bookmark else FiidoIcons.BookmarkBorder,
@@ -1386,6 +1400,7 @@ internal fun AddDialog(
     var query by rememberSaveable { mutableStateOf("") }
     var edition by rememberSaveable { mutableStateOf(GoogleNewsEdition.Japan) }
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     var browserError by remember { mutableStateOf<String?>(null) }
     var folder by rememberSaveable { mutableStateOf<String?>(null) }
     var folderMenuOpen by remember { mutableStateOf(false) }
@@ -1398,7 +1413,11 @@ internal fun AddDialog(
                     listOf(false to "URL", true to "Googleニュース").forEach { (news, label) ->
                         FilterChip(
                             selected = googleNews == news,
-                            onClick = { googleNews = news; clearError() },
+                            onClick = {
+                                if (googleNews != news) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                googleNews = news
+                                clearError()
+                            },
                             enabled = !adding,
                             label = { Text(label) }
                         )
@@ -1419,7 +1438,11 @@ internal fun AddDialog(
                         GoogleNewsEdition.entries.forEachIndexed { index, option ->
                             SegmentedButton(
                                 selected = edition == option,
-                                onClick = { edition = option; clearError() },
+                                onClick = {
+                                    if (edition != option) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+                                    edition = option
+                                    clearError()
+                                },
                                 enabled = !adding,
                                 shape = SegmentedButtonDefaults.itemShape(index, GoogleNewsEdition.entries.size)
                             ) { Text(option.label) }
@@ -1478,6 +1501,7 @@ internal fun AddDialog(
                                 DropdownMenuItem(
                                     text = { Text(option ?: "未分類") },
                                     onClick = {
+                                        if (folder != option) haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
                                         folder = option
                                         folderMenuOpen = false
                                     },

@@ -16,6 +16,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
@@ -27,6 +29,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.drop
 import kotlin.math.cos
 import kotlin.math.sin
 
@@ -68,6 +71,12 @@ internal fun OnboardingScreen(onFinish: () -> Unit) {
     val pager = rememberPagerState(pageCount = { introductionPages.size })
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
+    val haptic = LocalHapticFeedback.current
+    LaunchedEffect(pager, haptic) {
+        snapshotFlow { pager.settledPage }.drop(1).collect {
+            haptic.performHapticFeedback(HapticFeedbackType.SegmentTick)
+        }
+    }
     fun previous() { scope.launch { pager.animateScrollToPage((pager.currentPage - 1).coerceAtLeast(0)) } }
     BackHandler { if (pager.currentPage > 0) previous() else onFinish() }
     ReaderSystemBars(colors)
@@ -125,8 +134,10 @@ internal fun OnboardingScreen(onFinish: () -> Unit) {
                 }
                 Button(
                     onClick = {
-                        if (pager.currentPage == introductionPages.lastIndex) onFinish()
-                        else scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
+                        if (pager.currentPage == introductionPages.lastIndex) {
+                            haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+                            onFinish()
+                        } else scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 60.dp),
                     shape = CircleShape,
