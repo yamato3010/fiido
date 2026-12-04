@@ -24,7 +24,8 @@ internal fun SettingsScreen(
     error: String?,
     onBack: () -> Unit,
     onImport: () -> Unit,
-    updateState: AppUpdateState = rememberAppUpdateState()
+    updateState: AppUpdateState = rememberAppUpdateState(),
+    onShowIntroduction: () -> Unit = {}
 ) {
     Scaffold(
         topBar = {
@@ -69,6 +70,18 @@ internal fun SettingsScreen(
                 }
                 Spacer(Modifier.height(24.dp))
                 AppUpdateSettings(updateState)
+                Spacer(Modifier.height(24.dp))
+                Text("このアプリについて", Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                Card {
+                    ListItem(
+                        supportingContent = { Text("はじめの案内をもう一度見る") },
+                        leadingContent = { Icon(FiidoIcons.Explore, null) },
+                        trailingContent = { Icon(FiidoIcons.ArrowForward, null) },
+                        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                        modifier = Modifier.clickable(role = Role.Button, onClick = onShowIntroduction)
+                    ) { Text("fiidoの使い方") }
+                }
             }
         }
     }

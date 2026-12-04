@@ -92,11 +92,13 @@ class MainActivity : ComponentActivity() {
         val storage = FeedStorage(applicationContext)
         setContent {
             FiidoTheme {
-                Fiido(storage) { link ->
-                    startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
-                        type = "text/plain"
-                        putExtra(Intent.EXTRA_TEXT, link)
-                    }, "記事を共有"))
+                OnboardingGate { showIntroduction ->
+                    Fiido(storage, onShowIntroduction = showIntroduction) { link ->
+                        startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, link)
+                        }, "記事を共有"))
+                    }
                 }
             }
         }
@@ -115,7 +117,7 @@ private data class HomeRoute(val tab: Destination, val filter: String) {
 
 @Composable
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
-internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
+internal fun Fiido(storage: FeedStorage, onShowIntroduction: () -> Unit = {}, share: (String) -> Unit) {
     var library by remember(storage) { mutableStateOf(Library()) }
     var loaded by remember(storage) { mutableStateOf(false) }
     var persistedLibrary by remember(storage) { mutableStateOf<Library?>(null) }
@@ -776,6 +778,7 @@ internal fun Fiido(storage: FeedStorage, share: (String) -> Unit) {
                         updateState = appUpdates,
                         error = importError,
                         onBack = ::closeSettings,
+                        onShowIntroduction = onShowIntroduction,
                         onImport = {
                             // Document providers can report OPML files as generic binary files.
                             opmlPicker.launch(arrayOf("*/*"))
